@@ -67,19 +67,24 @@ def _shop_date(summary, created):
 
 
 def _records(from_number):
+    """Receipts (titles starting 🧾) and clippings (photos, links, notes) the person saved, newest first."""
     rows = (_sb().table("wa_saves").select("id,title,summary,category,created_at")
-            .eq("from_number", from_number).ilike("title", "🧾%")
-            .order("created_at", desc=True).limit(300).execute().data or [])
+            .eq("from_number", from_number)
+            .order("created_at", desc=True).limit(500).execute().data or [])
     out = []
     for r in rows:
-        merchant = (r.get("title") or "").replace("🧾", "").strip()
+        raw_title = r.get("title") or ""
+        kind = "receipt" if raw_title.startswith("🧾") else "clipping"
         summary = r.get("summary") or ""
+        created = r.get("created_at") or ""
         out.append({
             "id": r.get("id"),
-            "merchant": merchant,
-            "shop_date": _shop_date(summary, r.get("created_at")),
+            "kind": kind,
+            "merchant": raw_title.replace("🧾", "").strip(),
+            "shop_date": _shop_date(summary, created) if kind == "receipt" else (created[:10] or None),
+            "saved": created[:16].replace("T", " "),
             "category": (r.get("category") or "").strip(),
-            "total": _amount(summary + " " + (r.get("title") or "")),
+            "total": _amount(summary + " " + raw_title) if kind == "receipt" else None,
             "text": re.sub(r"\s+", " ", summary)[:900],
         })
     return out
@@ -105,19 +110,22 @@ def _pick(records, question):
     # Always add the newest receipts too: an item may be a brand or till code the word list doesn't know
     seen = {id(r) for r in picked}
     picked += [r for r in records[:40] if id(r) not in seen][:MAX_RECORDS - len(picked)]
-    picked.sort(key=lambda r: r["shop_date"] or "", reverse=True)
+    picked.sort(key=lambda r: (r["shop_date"] or "", r["saved"]), reverse=True)
     return picked
 
 
 def _ask_llm(question, recs):
     if not os.environ.get("ANTHROPIC_API_KEY"):
         return None
-    lines = [f"[{i}] {r['shop_date'] or '?'} | {r['merchant']} | {r['category'] or '-'} | "
-             f"{'£%.2f' % r['total'] if r['total'] is not None else '?'} | {r['text']}" for i, r in enumerate(recs)]
-    system = ("You answer questions about one person's own shopping receipts. Today is "
-              f"{date.today().strftime('%A %d %B %Y')}. Use ONLY the receipts given. Answer in one or two plain "
-              "sentences, including the date and the shop, and the amount when it helps. If the answer isn't in "
-              "the receipts, say \"I can't find that in your receipts.\" Never guess. Receipt items are often till "
+    lines = [f"[{i}] {r['kind']} | date {r['shop_date'] or '?'} | saved {r['saved']} UTC | {r['merchant']} | "
+             f"{r['category'] or '-'} | {'£%.2f' % r['total'] if r['total'] is not None else '-'} | {r['text']}"
+             for i, r in enumerate(recs)]
+    system = ("You answer questions about one person's own records: shopping receipts, and clippings (photos, "
+              "links and notes they sent to Miru, e.g. a photo of a drink or a meal, described in words). 'Saved' "
+              "is when they sent it, so a clipping saved this evening is something they had or saw this evening. "
+              f"Today is {date.today().strftime('%A %d %B %Y')}. Use ONLY the records given. Answer in one or two "
+              "plain sentences, including the date and the shop or place, and the amount when it helps. If the "
+              "answer isn't there, say \"I can't find that in your receipts or clippings.\" Never guess. Receipt items are often till "
               "abbreviations (e.g. 'CRNA EXT 4X330', 'PERONI NASTRO'): read them as the product they stand for. "
               "For a list, keep it short and complete. Reply as JSON: "
               '{"answer": "...", "used": [receipt numbers you relied on, most relevant first]}')
@@ -177,7 +185,7 @@ def register_factory_ask(app):
             app.logger.warning("[factory-ask] couldn't load receipts")
             return jsonify({"error": "Couldn't read your receipts right now."}), 503
         if not recs:
-            return jsonify({"answer": "You haven't logged any receipts with Miru yet. Snap one on WhatsApp and ask again.", "sources": []})
+            return jsonify({"answer": "You haven't saved anything with Miru yet. Send it a receipt or a photo on WhatsApp and ask again.", "sources": []})
         picked = _pick(recs, question)
         res = None
         for recs_try in (picked, picked[:12]):
@@ -191,5 +199,5 @@ def register_factory_ask(app):
         if not res or not res.get("answer"):
             return jsonify({"error": "Miru couldn't answer that right now. Try again in a minute."}), 502
         used = [i for i in (res.get("used") or []) if isinstance(i, int) and 0 <= i < len(picked)][:3]
-        sources = [{k: picked[i][k] for k in ("id", "merchant", "shop_date", "total")} for i in used]
+        sources = [{k: picked[i][k] for k in ("id", "kind", "merchant", "shop_date", "total")} for i in used]
         return jsonify({"answer": str(res["answer"])[:500], "sources": sources})
