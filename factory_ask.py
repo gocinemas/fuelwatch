@@ -80,7 +80,7 @@ def _records(from_number):
             "shop_date": _shop_date(summary, r.get("created_at")),
             "category": (r.get("category") or "").strip(),
             "total": _amount(summary + " " + (r.get("title") or "")),
-            "text": re.sub(r"\s+", " ", summary)[:300],
+            "text": re.sub(r"\s+", " ", summary)[:900],
         })
     return out
 
