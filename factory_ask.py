@@ -119,21 +119,35 @@ def _ask_llm(question, recs):
     from anthropic import Anthropic
     response = Anthropic().messages.create(
         model=MODEL,
-        max_tokens=300,
+        max_tokens=600,
         system=system,
         messages=[{"role": "user", "content": "Receipts:\n" + "\n".join(lines) + f"\n\nQuestion: {question}"}],
         timeout=20,
     )
     content = "".join(b.text for b in response.content if getattr(b, "type", "") == "text").strip()
-    content = re.sub(r"<think>.*?</think>", "", content, flags=re.S).strip()
-    try:
-        return json.loads(content)
-    except ValueError:
-        m = re.search(r"\{.*\}", content, re.S)
+    content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content.strip()).strip()
+    m = re.search(r"\{.*\}", content, re.S)
+    if m:
         try:
-            return json.loads(m.group(0)) if m else {"answer": content, "used": []}
+            d = json.loads(m.group(0))
+            if isinstance(d, dict) and d.get("answer"):
+                return d
         except ValueError:
-            return {"answer": content, "used": []}
+            pass
+    # Broken or cut-off JSON: pull the answer text out rather than showing raw JSON
+    m = re.search(r'"answer"\s*:\s*"((?:[^"\\]|\\.)*)', content, re.S)
+    if m:
+        try:
+            ans = json.loads('"' + m.group(1) + '"').strip()
+        except ValueError:
+            ans = m.group(1).replace('\\"', '"').strip()
+        if not ans or ans[-1] not in ".!?":
+            return None  # cut off mid-sentence: the caller retries with fewer receipts
+        nums = [int(n) for n in re.findall(r"\d+", content[m.end():])][:3]
+        return {"answer": ans, "used": nums}
+    if content and not content.lstrip().startswith("{"):
+        return {"answer": content, "used": []}
+    return None
 
 
 def register_factory_ask(app):
