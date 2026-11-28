@@ -45198,6 +45198,8 @@ def fuel_stations_delete():
 # Must sit above the app.run() below: nothing after app.run() runs on the live server.
 from factory_reminders import register_factory_reminders
 register_factory_reminders(app, send_wa=_wa_send_proactive, cheapest_fuel=_get_cheapest_fuel)
+from factory_ask import register_factory_ask
+register_factory_ask(app)
 from factory_stats import register_factory_stats
 register_factory_stats(app)
 from factory_business import register_factory_business

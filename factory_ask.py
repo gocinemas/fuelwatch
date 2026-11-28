@@ -1,0 +1,176 @@
+"""Ask Miru from the Factory page (humanagency.co/factory, Personal tab).
+
+  POST /api/factory/me/ask   {"question": "When did I last fill petrol?"}
+  -> {"answer": "...", "sources": [{"id", "merchant", "shop_date", "total"}]}
+
+Signed-in users only (same cookie as /api/factory/me/spend). Answers come only from
+that person's own receipts in wa_saves. The question text is never logged.
+CORS for humanagency.co is handled by miru_auth for every /api/factory/me/ path.
+"""
+import json
+import os
+import re
+import time
+from datetime import date
+
+import requests
+from flask import jsonify, request
+
+MODEL = "qwen/qwen3.8-27b"
+MAX_RECORDS = 40
+_rate = {}  # phone -> [timestamps]
+
+STOP = {"the", "and", "did", "when", "what", "how", "much", "last", "time", "was", "were", "for", "from",
+        "with", "this", "that", "have", "has", "had", "buy", "bought", "get", "got", "spend", "spent",
+        "my", "i", "a", "an", "of", "on", "in", "at", "to", "is", "it", "do", "does", "where", "which",
+        "month", "week", "year", "ago", "recent", "recently", "latest", "any", "some"}
+SYNONYMS = {
+    "petrol": ["fuel", "petrol", "diesel", "unleaded", "shell", "bp", "esso", "texaco", "jet", "gulf", "pump"],
+    "fuel": ["fuel", "petrol", "diesel", "unleaded", "shell", "bp", "esso", "texaco", "jet", "gulf", "pump"],
+    "diesel": ["fuel", "diesel", "pump"],
+    "beer": ["beer", "lager", "ale", "ipa", "stout", "cider", "peroni", "corona", "heineken", "stella",
+             "budweiser", "guinness", "carlsberg", "birra", "moretti", "kingfisher", "cobra", "camden", "brewdog"],
+    "wine": ["wine", "prosecco", "champagne", "merlot", "rioja", "sauvignon", "pinot", "malbec"],
+    "coffee": ["coffee", "costa", "starbucks", "pret", "nero", "latte", "cappuccino", "flat white"],
+    "eating": ["eating out", "dining", "restaurant", "cafe", "takeaway"],
+    "groceries": ["groceries", "tesco", "sainsbury", "asda", "aldi", "lidl", "waitrose", "morrisons", "m&s"],
+}
+
+
+def _sb():
+    import library
+    return library._sb()
+
+
+def _amount(text):
+    for pat in (r'Amount Due:\s*£?([\d,]+\.?\d{0,2})', r'Total:\s*£?([\d,]+\.?\d{0,2})',
+                r'TOTAL:\s*£?([\d,]+\.?\d{0,2})', r'£([\d,]+\.?\d{0,2})'):
+        m = re.search(pat, text or "")
+        if m:
+            try:
+                return round(float(m.group(1).replace(",", "")), 2)
+            except ValueError:
+                pass
+    return None
+
+
+def _shop_date(summary, created):
+    m = re.search(r'(?:^|\n)\s*DATE:\s*(.+?)(?:\n|$)', summary or "", re.IGNORECASE)
+    if m:
+        raw = m.group(1).strip()
+        from datetime import datetime
+        for fmt in ("%d/%m/%Y", "%d/%m/%y", "%Y-%m-%d", "%d-%m-%Y", "%d %b %Y", "%d %B %Y"):
+            try:
+                return datetime.strptime(raw, fmt).strftime("%Y-%m-%d")
+            except ValueError:
+                pass
+    return (created or "")[:10] or None
+
+
+def _records(from_number):
+    rows = (_sb().table("wa_saves").select("id,title,summary,category,created_at")
+            .eq("from_number", from_number).ilike("title", "🧾%")
+            .order("created_at", desc=True).limit(300).execute().data or [])
+    out = []
+    for r in rows:
+        merchant = (r.get("title") or "").replace("🧾", "").strip()
+        summary = r.get("summary") or ""
+        out.append({
+            "id": r.get("id"),
+            "merchant": merchant,
+            "shop_date": _shop_date(summary, r.get("created_at")),
+            "category": (r.get("category") or "").strip(),
+            "total": _amount(summary + " " + (r.get("title") or "")),
+            "text": re.sub(r"\s+", " ", summary)[:500],
+        })
+    return out
+
+
+def _pick(records, question):
+    words = [w for w in re.findall(r"[a-z0-9&']+", question.lower()) if len(w) > 2 and w not in STOP]
+    terms = set(words)
+    for w in words:
+        terms.update(SYNONYMS.get(w, []))
+    if not terms:
+        return records[:MAX_RECORDS]
+    scored = []
+    for i, r in enumerate(records):
+        hay = f"{r['merchant']} {r['category']} {r['text']}".lower()
+        s = sum(1 for t in terms if t in hay)
+        if s:
+            scored.append((s, -i, r))
+    if not scored:
+        return records[:MAX_RECORDS]
+    scored.sort(reverse=True)
+    picked = [r for _, _, r in scored[:MAX_RECORDS]]
+    picked.sort(key=lambda r: r["shop_date"] or "", reverse=True)
+    return picked
+
+
+def _ask_llm(question, recs):
+    key = os.environ.get("GROQ_API_KEY", "")
+    if not key:
+        return None
+    lines = [f"[{i}] {r['shop_date'] or '?'} | {r['merchant']} | {r['category'] or '-'} | "
+             f"{'£%.2f' % r['total'] if r['total'] is not None else '?'} | {r['text']}" for i, r in enumerate(recs)]
+    system = ("You answer questions about one person's own shopping receipts. Today is "
+              f"{date.today().strftime('%A %d %B %Y')}. Use ONLY the receipts given. Answer in one or two plain "
+              "sentences, including the date and the shop, and the amount when it helps. If the answer isn't in "
+              "the receipts, say \"I can't find that in your receipts.\" Never guess. Reply as JSON: "
+              '{"answer": "...", "used": [receipt numbers you relied on, most relevant first]}')
+    r = requests.post(
+        "https://api.groq.com/openai/v1/chat/completions",
+        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+        json={"model": MODEL, "temperature": 0.1, "max_tokens": 300,
+              "response_format": {"type": "json_object"},
+              "messages": [{"role": "system", "content": system},
+                           {"role": "user", "content": "Receipts:\n" + "\n".join(lines) + f"\n\nQuestion: {question}"}]},
+        timeout=20,
+    )
+    if r.status_code != 200:
+        return None
+    content = (r.json().get("choices") or [{}])[0].get("message", {}).get("content", "")
+    content = re.sub(r"<think>.*?</think>", "", content, flags=re.S).strip()
+    try:
+        return json.loads(content)
+    except ValueError:
+        m = re.search(r"\{.*\}", content, re.S)
+        try:
+            return json.loads(m.group(0)) if m else {"answer": content, "used": []}
+        except ValueError:
+            return {"answer": content, "used": []}
+
+
+def register_factory_ask(app):
+    @app.route("/api/factory/me/ask", methods=["POST"])
+    def factory_me_ask():
+        from miru_auth import session_phone
+        phone = session_phone()
+        if not phone:
+            return jsonify({"error": "Sign in first"}), 401
+        now = time.time()
+        hits = [t for t in _rate.get(phone, []) if now - t < 3600]
+        if len(hits) >= 40:
+            return jsonify({"error": "That's a lot of questions. Try again in a bit."}), 429
+        _rate[phone] = hits + [now]
+
+        question = ((request.get_json(silent=True) or {}).get("question") or "").strip()[:300]
+        if len(question) < 3:
+            return jsonify({"error": "Ask a question."}), 400
+        try:
+            recs = _records(f"whatsapp:{phone}")
+        except Exception:
+            app.logger.warning("[factory-ask] couldn't load receipts")
+            return jsonify({"error": "Couldn't read your receipts right now."}), 503
+        if not recs:
+            return jsonify({"answer": "You haven't logged any receipts with Miru yet. Snap one on WhatsApp and ask again.", "sources": []})
+        picked = _pick(recs, question)
+        try:
+            res = _ask_llm(question, picked)
+        except Exception:
+            res = None
+        if not res or not res.get("answer"):
+            return jsonify({"error": "Miru couldn't answer that right now. Try again in a minute."}), 502
+        used = [i for i in (res.get("used") or []) if isinstance(i, int) and 0 <= i < len(picked)][:3]
+        sources = [{k: picked[i][k] for k in ("id", "merchant", "shop_date", "total")} for i in used]
+        return jsonify({"answer": str(res["answer"])[:500], "sources": sources})
