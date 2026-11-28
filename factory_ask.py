@@ -27,7 +27,7 @@ SYNONYMS = {
     "petrol": ["fuel", "petrol", "diesel", "unleaded", "shell", "bp", "esso", "texaco", "jet", "gulf", "pump"],
     "fuel": ["fuel", "petrol", "diesel", "unleaded", "shell", "bp", "esso", "texaco", "jet", "gulf", "pump"],
     "diesel": ["fuel", "diesel", "pump"],
-    "beer": ["beer", "lager", "ale", "ipa", "stout", "cider", "asahi", "san miguel", "kronenbourg", "estrella", "madri", "coors", "pilsner", "tiger", "cerveza", "btl", "cans", "peroni", "corona", "heineken", "stella",
+    "beer": ["beer", "lager", "ale", "ipa", "stout", "cider", "asahi", "kirin", "sapporo", "tsingtao", "singha", "san miguel", "kronenbourg", "estrella", "madri", "coors", "pilsner", "tiger", "cerveza", "btl", "cans", "peroni", "corona", "heineken", "stella",
              "budweiser", "guinness", "carlsberg", "birra", "moretti", "kingfisher", "cobra", "camden", "brewdog"],
     "wine": ["wine", "prosecco", "champagne", "merlot", "rioja", "sauvignon", "pinot", "malbec"],
     "coffee": ["coffee", "costa", "starbucks", "pret", "nero", "latte", "cappuccino", "flat white"],
