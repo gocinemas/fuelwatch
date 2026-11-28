@@ -17,7 +17,7 @@ import requests
 from flask import jsonify, request
 
 MODEL = "qwen/qwen3.8-27b"
-MAX_RECORDS = 40
+MAX_RECORDS = 25
 _rate = {}  # phone -> [timestamps]
 
 STOP = {"the", "and", "did", "when", "what", "how", "much", "last", "time", "was", "were", "for", "from",
@@ -81,7 +81,7 @@ def _records(from_number):
             "shop_date": _shop_date(summary, r.get("created_at")),
             "category": (r.get("category") or "").strip(),
             "total": _amount(summary + " " + (r.get("title") or "")),
-            "text": re.sub(r"\s+", " ", summary)[:500],
+            "text": re.sub(r"\s+", " ", summary)[:300],
         })
     return out
 
@@ -128,6 +128,8 @@ def _ask_llm(question, recs):
         timeout=20,
     )
     if r.status_code != 200:
+        import logging
+        logging.getLogger(__name__).warning(f"[factory-ask] groq {r.status_code}: {r.text[:200]}")
         return None
     content = (r.json().get("choices") or [{}])[0].get("message", {}).get("content", "")
     content = re.sub(r"<think>.*?</think>", "", content, flags=re.S).strip()
@@ -165,10 +167,15 @@ def register_factory_ask(app):
         if not recs:
             return jsonify({"answer": "You haven't logged any receipts with Miru yet. Snap one on WhatsApp and ask again.", "sources": []})
         picked = _pick(recs, question)
-        try:
-            res = _ask_llm(question, picked)
-        except Exception:
-            res = None
+        res = None
+        for recs_try in (picked, picked[:12]):
+            try:
+                res = _ask_llm(question, recs_try)
+            except Exception:
+                res = None
+            if res and res.get("answer"):
+                picked = recs_try
+                break
         if not res or not res.get("answer"):
             return jsonify({"error": "Miru couldn't answer that right now. Try again in a minute."}), 502
         used = [i for i in (res.get("used") or []) if isinstance(i, int) and 0 <= i < len(picked)][:3]
