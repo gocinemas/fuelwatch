@@ -13,11 +13,10 @@ import re
 import time
 from datetime import date
 
-import requests
 from flask import jsonify, request
 
-MODEL = "qwen/qwen3.8-27b"
-MAX_RECORDS = 25
+MODEL = "claude-sonnet-5-5"
+MAX_RECORDS = 50
 _rate = {}  # phone -> [timestamps]
 
 STOP = {"the", "and", "did", "when", "what", "how", "much", "last", "time", "was", "were", "for", "from",
@@ -108,8 +107,7 @@ def _pick(records, question):
 
 
 def _ask_llm(question, recs):
-    key = os.environ.get("GROQ_API_KEY", "")
-    if not key:
+    if not os.environ.get("ANTHROPIC_API_KEY"):
         return None
     lines = [f"[{i}] {r['shop_date'] or '?'} | {r['merchant']} | {r['category'] or '-'} | "
              f"{'£%.2f' % r['total'] if r['total'] is not None else '?'} | {r['text']}" for i, r in enumerate(recs)]
@@ -118,20 +116,15 @@ def _ask_llm(question, recs):
               "sentences, including the date and the shop, and the amount when it helps. If the answer isn't in "
               "the receipts, say \"I can't find that in your receipts.\" Never guess. Reply as JSON: "
               '{"answer": "...", "used": [receipt numbers you relied on, most relevant first]}')
-    r = requests.post(
-        "https://api.groq.com/openai/v1/chat/completions",
-        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-        json={"model": MODEL, "temperature": 0.1, "max_tokens": 300,
-              "response_format": {"type": "json_object"},
-              "messages": [{"role": "system", "content": system},
-                           {"role": "user", "content": "Receipts:\n" + "\n".join(lines) + f"\n\nQuestion: {question}"}]},
+    from anthropic import Anthropic
+    response = Anthropic().messages.create(
+        model=MODEL,
+        max_tokens=300,
+        system=system,
+        messages=[{"role": "user", "content": "Receipts:\n" + "\n".join(lines) + f"\n\nQuestion: {question}"}],
         timeout=20,
     )
-    if r.status_code != 200:
-        import logging
-        logging.getLogger(__name__).warning(f"[factory-ask] groq {r.status_code}: {r.text[:200]}")
-        return None
-    content = (r.json().get("choices") or [{}])[0].get("message", {}).get("content", "")
+    content = "".join(b.text for b in response.content if getattr(b, "type", "") == "text").strip()
     content = re.sub(r"<think>.*?</think>", "", content, flags=re.S).strip()
     try:
         return json.loads(content)
