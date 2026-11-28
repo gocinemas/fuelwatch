@@ -27,7 +27,7 @@ SYNONYMS = {
     "petrol": ["fuel", "petrol", "diesel", "unleaded", "shell", "bp", "esso", "texaco", "jet", "gulf", "pump"],
     "fuel": ["fuel", "petrol", "diesel", "unleaded", "shell", "bp", "esso", "texaco", "jet", "gulf", "pump"],
     "diesel": ["fuel", "diesel", "pump"],
-    "beer": ["beer", "lager", "ale", "ipa", "stout", "cider", "peroni", "corona", "heineken", "stella",
+    "beer": ["beer", "lager", "ale", "ipa", "stout", "cider", "asahi", "san miguel", "kronenbourg", "estrella", "madri", "coors", "pilsner", "tiger", "cerveza", "btl", "cans", "peroni", "corona", "heineken", "stella",
              "budweiser", "guinness", "carlsberg", "birra", "moretti", "kingfisher", "cobra", "camden", "brewdog"],
     "wine": ["wine", "prosecco", "champagne", "merlot", "rioja", "sauvignon", "pinot", "malbec"],
     "coffee": ["coffee", "costa", "starbucks", "pret", "nero", "latte", "cappuccino", "flat white"],
@@ -101,7 +101,10 @@ def _pick(records, question):
     if not scored:
         return records[:MAX_RECORDS]
     scored.sort(reverse=True)
-    picked = [r for _, _, r in scored[:MAX_RECORDS]]
+    picked = [r for _, _, r in scored[:MAX_RECORDS - 20]]
+    # Always add the newest receipts too: an item may be a brand or till code the word list doesn't know
+    seen = {id(r) for r in picked}
+    picked += [r for r in records[:40] if id(r) not in seen][:MAX_RECORDS - len(picked)]
     picked.sort(key=lambda r: r["shop_date"] or "", reverse=True)
     return picked
 
@@ -114,12 +117,14 @@ def _ask_llm(question, recs):
     system = ("You answer questions about one person's own shopping receipts. Today is "
               f"{date.today().strftime('%A %d %B %Y')}. Use ONLY the receipts given. Answer in one or two plain "
               "sentences, including the date and the shop, and the amount when it helps. If the answer isn't in "
-              "the receipts, say \"I can't find that in your receipts.\" Never guess. Reply as JSON: "
+              "the receipts, say \"I can't find that in your receipts.\" Never guess. Receipt items are often till "
+              "abbreviations (e.g. 'CRNA EXT 4X330', 'PERONI NASTRO'): read them as the product they stand for. "
+              "For a list, keep it short and complete. Reply as JSON: "
               '{"answer": "...", "used": [receipt numbers you relied on, most relevant first]}')
     from anthropic import Anthropic
     response = Anthropic().messages.create(
         model=MODEL,
-        max_tokens=600,
+        max_tokens=1000,
         system=system,
         messages=[{"role": "user", "content": "Receipts:\n" + "\n".join(lines) + f"\n\nQuestion: {question}"}],
         timeout=20,
