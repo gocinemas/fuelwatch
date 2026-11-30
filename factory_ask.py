@@ -193,6 +193,28 @@ def _ask_llm(question, recs):
 
 
 def register_factory_ask(app):
+    @app.route("/api/factory/me/reindex", methods=["POST"])
+    def factory_me_reindex():
+        """Copy the signed-in person's own saves into Algolia (the same fields saves_sync writes)."""
+        from miru_auth import session_phone
+        phone = session_phone()
+        if not phone:
+            return jsonify({"error": "Sign in first"}), 401
+        import library
+        rows = (_sb().table("wa_saves").select("id,from_number,title,summary,url,status,created_at")
+                .in_("from_number", [f"whatsapp:{phone}", phone]).order("created_at", desc=True)
+                .limit(2000).execute().data or [])
+        objs = [{"objectID": r["id"], "from_number": r.get("from_number", ""), "title": r.get("title", ""),
+                 "summary": r.get("summary", ""), "url": r.get("url", ""), "status": r.get("status", "pending"),
+                 "created_at": r.get("created_at", "")} for r in rows if r.get("id")]
+        try:
+            idx = library._saves_idx()
+            for i in range(0, len(objs), 500):
+                idx.save_objects(objs[i:i + 500])
+        except Exception as e:
+            return jsonify({"error": f"Algolia: {type(e).__name__}: {str(e)[:160]}"}), 502
+        return jsonify({"indexed": len(objs)})
+
     @app.route("/api/factory/me/ask", methods=["POST"])
     def factory_me_ask():
         from miru_auth import session_phone
