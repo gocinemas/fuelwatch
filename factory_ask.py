@@ -152,6 +152,7 @@ def _ask_llm(question, recs):
     system = ("You answer questions about one person's own records: shopping receipts, and clippings (photos, "
               "links and notes they sent to Miru, e.g. a photo of a drink or a meal, described in words). 'Saved' "
               "is when they sent it, so a clipping saved this evening is something they had or saw this evening. "
+              "Read time words generously: 'this week' means the last 7 days, 'recently' the last 30 days, 'last night' or 'this evening' by the saved time. A photo of a drink or a meal means they had it, so say so plainly. "
               f"Today is {date.today().strftime('%A %d %B %Y')}. Use ONLY the records given. Answer in one or two "
               "plain sentences, including the date and the shop or place, and the amount when it helps. If the "
               "answer isn't there, say \"I can't find that in your receipts or clippings.\" Never guess. Receipt items are often till "
