@@ -68,7 +68,7 @@ def _shop_date(summary, created):
 
 def _records(from_number):
     """Receipts (titles starting 🧾) and clippings (photos, links, notes) the person saved, newest first."""
-    rows = (_sb().table("wa_saves").select("id,title,summary,category,created_at")
+    rows = (_sb().table("wa_saves").select("id,title,summary,category,created_at,url")
             .eq("from_number", from_number)
             .order("created_at", desc=True).limit(500).execute().data or [])
     out = []
@@ -86,6 +86,7 @@ def _records(from_number):
             "category": (r.get("category") or "").strip(),
             "total": _amount(summary + " " + raw_title) if kind == "receipt" else None,
             "text": re.sub(r"\s+", " ", summary)[:900],
+            "photo": "twilio.com" in (r.get("url") or ""),
         })
     return out
 
@@ -214,10 +215,40 @@ def register_factory_ask(app):
             m = re.sub(r"\s*\(.*?\)|\s+(?:—|-)\s+.*$", "", r["merchant"]).strip() or r["merchant"]
             shops[m] = round(shops.get(m, 0) + r["total"], 2)
         top = lambda d, n: [{"name": k, "total": v} for k, v in sorted(d.items(), key=lambda x: -x[1])[:n]]
-        recent = [{k: r[k] for k in ("id", "kind", "merchant", "shop_date", "saved", "category", "total")} for r in recs[:15]]
+        recent = [{k: r.get(k) for k in ("id", "kind", "merchant", "shop_date", "saved", "category", "total", "photo")} for r in recs[:15]]
+        from datetime import timedelta
+        today = date.today()
+        days = []
+        for back in range(6, -1, -1):
+            d = (today - timedelta(days=back)).isoformat()
+            day_recs = [r for r in recs if (r["shop_date"] if r["kind"] == "receipt" else r["saved"][:10]) == d]
+            days.append({"date": d, "spend": round(sum(r["total"] or 0 for r in day_recs if r["kind"] == "receipt"), 2),
+                         "receipts": sum(1 for r in day_recs if r["kind"] == "receipt"),
+                         "clippings": sum(1 for r in day_recs if r["kind"] == "clipping")})
         return jsonify({"month": date.today().strftime("%B %Y"), "count": len(this),
                         "total": round(sum(r["total"] for r in this), 2),
-                        "by_category": top(cats, 8), "by_shop": top(shops, 6), "recent": recent})
+                        "by_category": top(cats, 8), "by_shop": top(shops, 6), "recent": recent, "days": days})
+
+    @app.route("/api/factory/me/photo/<rid>", methods=["GET"])
+    def factory_me_photo(rid):
+        """A photo you sent Miru, fetched from WhatsApp's store for you only."""
+        from flask import Response
+        from miru_auth import session_phone
+        phone = session_phone()
+        if not phone or not re.fullmatch(r"[0-9a-fA-F-]{8,40}", rid or ""):
+            return ("", 404)
+        rows = (_sb().table("wa_saves").select("url").eq("id", rid)
+                .in_("from_number", [f"whatsapp:{phone}", phone]).limit(1).execute().data or [])
+        url = (rows[0].get("url") or "") if rows else ""
+        if "twilio.com" not in url:
+            return ("", 404)
+        try:
+            r = requests.get(url, auth=(os.environ.get("TWILIO_ACCOUNT_SID", ""), os.environ.get("TWILIO_AUTH_TOKEN", "")), timeout=15)
+        except Exception:
+            return ("", 502)
+        if r.status_code != 200 or not r.headers.get("Content-Type", "").startswith("image/"):
+            return ("", 404)
+        return Response(r.content, mimetype=r.headers["Content-Type"], headers={"Cache-Control": "private, max-age=86400"})
 
     @app.route("/api/factory/me/reindex", methods=["POST"])
     def factory_me_reindex():
