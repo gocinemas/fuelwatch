@@ -95,20 +95,24 @@ def _algolia_ids(terms, from_number):
     'MORETTI 660ML' or a misspelt question still match. Empty list if Algolia isn't available."""
     if not terms or not from_number:
         return []
+    import library
+    clean = from_number.replace("whatsapp:", "").strip()
+    q = " ".join(list(terms)[:20])
+    base = {"hitsPerPage": 50, "optionalWords": q, "attributesToRetrieve": ["objectID"], "attributesToHighlight": []}
     try:
-        import library
-        clean = from_number.replace("whatsapp:", "").strip()
-        q = " ".join(list(terms)[:20])
-        res = library._saves_idx().search(q, {
-            "hitsPerPage": 30,
-            "filters": f'from_number:"{clean}" OR from_number:"whatsapp:{clean}"',
-            "optionalWords": q,
-            "attributesToRetrieve": ["objectID"],
-            "attributesToHighlight": [],
-        })
-        return [h.get("objectID") for h in res.get("hits", []) if h.get("objectID")]
-    except Exception:
+        idx = library._saves_idx()
+    except Exception as e:
+        print(f"[factory-ask] algolia unavailable: {type(e).__name__}: {str(e)[:120]}")
         return []
+    for params in ({**base, "filters": f'from_number:"{clean}" OR from_number:"whatsapp:{clean}"'}, base):
+        try:
+            hits = idx.search(q, params).get("hits", [])
+            if hits:
+                # Without the owner filter, _pick only boosts ids that are in this person's own records
+                return [h.get("objectID") for h in hits if h.get("objectID")]
+        except Exception as e:
+            print(f"[factory-ask] algolia search failed ({'filtered' if 'filters' in params else 'unfiltered'}): {type(e).__name__}: {str(e)[:160]}")
+    return []
 
 
 def _pick(records, question, from_number=None):
@@ -121,7 +125,7 @@ def _pick(records, question, from_number=None):
     # Algolia's matches count as strong hits; the word match below still runs as a safety net
     boost = {rid: 3 for rid in _algolia_ids(terms, from_number)}
     if from_number:
-        print(f"[factory-ask] algolia matches: {len(boost)}")
+        print(f"[factory-ask] algolia matches: {len(boost)}, in your records: {sum(1 for r in records if r.get('id') in boost)}")
     scored = []
     for i, r in enumerate(records):
         hay = f"{r['merchant']} {r['category']} {r['text']}".lower()
