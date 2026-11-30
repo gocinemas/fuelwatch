@@ -195,6 +195,9 @@ def _ask_llm(question, recs):
 
 
 def register_factory_ask(app):
+    from factory_now import register_factory_now
+    register_factory_now(app)
+
     @app.route("/api/factory/me/summary", methods=["GET"])
     def factory_me_summary():
         """This month's spend by category and shop, plus the latest things saved. Fixed rules, no AI."""
