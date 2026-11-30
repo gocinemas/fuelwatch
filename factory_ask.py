@@ -87,7 +87,6 @@ def _records(from_number):
             "total": _amount(summary + " " + raw_title) if kind == "receipt" else None,
             "text": re.sub(r"\s+", " ", summary)[:900],
             "photo": "twilio.com" in (r.get("url") or ""),
-            "url_host": (re.match(r"https?://([^/]+)", r.get("url") or "") or [None, ""])[1],
         })
     return out
 
@@ -216,7 +215,7 @@ def register_factory_ask(app):
             m = re.sub(r"\s*\(.*?\)|\s+(?:—|-)\s+.*$", "", r["merchant"]).strip() or r["merchant"]
             shops[m] = round(shops.get(m, 0) + r["total"], 2)
         top = lambda d, n: [{"name": k, "total": v} for k, v in sorted(d.items(), key=lambda x: -x[1])[:n]]
-        recent = [{k: r.get(k) for k in ("id", "kind", "merchant", "shop_date", "saved", "category", "total", "photo", "url_host")} for r in recs[:15]]
+        recent = [{k: r.get(k) for k in ("id", "kind", "merchant", "shop_date", "saved", "category", "total", "photo")} for r in recs[:15]]
         from datetime import timedelta
         today = date.today()
         days = []
