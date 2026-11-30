@@ -209,6 +209,8 @@ def register_factory_ask(app):
                  "created_at": r.get("created_at", "")} for r in rows if r.get("id")]
         try:
             idx = library._saves_idx()
+            # Let searches be limited to one person (filterOnly keeps phone numbers out of facet counts)
+            idx.set_settings({"attributesForFaceting": ["filterOnly(from_number)"], "searchableAttributes": ["title", "summary"]})
             for i in range(0, len(objs), 500):
                 idx.save_objects(objs[i:i + 500])
         except Exception as e:
