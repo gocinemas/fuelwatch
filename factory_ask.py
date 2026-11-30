@@ -135,7 +135,7 @@ def _ask_llm(question, recs):
         max_tokens=1000,
         system=system,
         messages=[{"role": "user", "content": "Receipts:\n" + "\n".join(lines) + f"\n\nQuestion: {question}"}],
-        timeout=20,
+        timeout=45,
     )
     content = "".join(b.text for b in response.content if getattr(b, "type", "") == "text").strip()
     content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content.strip()).strip()
@@ -191,7 +191,8 @@ def register_factory_ask(app):
         for recs_try in (picked, picked[:12]):
             try:
                 res = _ask_llm(question, recs_try)
-            except Exception:
+            except Exception as e:
+                app.logger.warning(f"[factory-ask] Claude call failed ({len(recs_try)} records): {type(e).__name__}: {str(e)[:200]}")
                 res = None
             if res and res.get("answer"):
                 picked = recs_try
