@@ -194,6 +194,31 @@ def _ask_llm(question, recs):
 
 
 def register_factory_ask(app):
+    @app.route("/api/factory/me/summary", methods=["GET"])
+    def factory_me_summary():
+        """This month's spend by category and shop, plus the latest things saved. Fixed rules, no AI."""
+        from miru_auth import session_phone
+        phone = session_phone()
+        if not phone:
+            return jsonify({"error": "Sign in first"}), 401
+        try:
+            recs = _records(f"whatsapp:{phone}")
+        except Exception:
+            return jsonify({"error": "Couldn't read your records right now."}), 503
+        month = date.today().strftime("%Y-%m")
+        this = [r for r in recs if r["kind"] == "receipt" and (r["shop_date"] or "").startswith(month) and r["total"]]
+        cats, shops = {}, {}
+        for r in this:
+            c = r["category"] or "Other"
+            cats[c] = round(cats.get(c, 0) + r["total"], 2)
+            m = re.sub(r"\s*\(.*?\)|\s+(?:—|-)\s+.*$", "", r["merchant"]).strip() or r["merchant"]
+            shops[m] = round(shops.get(m, 0) + r["total"], 2)
+        top = lambda d, n: [{"name": k, "total": v} for k, v in sorted(d.items(), key=lambda x: -x[1])[:n]]
+        recent = [{k: r[k] for k in ("id", "kind", "merchant", "shop_date", "saved", "category", "total")} for r in recs[:15]]
+        return jsonify({"month": date.today().strftime("%B %Y"), "count": len(this),
+                        "total": round(sum(r["total"] for r in this), 2),
+                        "by_category": top(cats, 8), "by_shop": top(shops, 6), "recent": recent})
+
     @app.route("/api/factory/me/reindex", methods=["POST"])
     def factory_me_reindex():
         """Copy the signed-in person's own saves into Algolia (the same fields saves_sync writes)."""
