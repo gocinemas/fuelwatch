@@ -13,7 +13,7 @@ How it works:
   4. Share = how many answers named the brand. Also: where it came in the list, and which rivals
      were named most. Nothing is guessed: a brand counts only if the answer actually names it.
 
-Costs are capped like the Answer Audit: 3 checks per hour per visitor, SHELF_CHECK_DAILY_CAP a day
+Costs are capped: 10 checks per hour per visitor, SHELF_CHECK_DAILY_CAP a day
 (default 20), and a 24-hour cache. Each check is saved in ma_details, type="factory_shelf_check",
 so the same brand can be compared month to month.
 """
@@ -78,6 +78,7 @@ def extract_brands(brand, items):
         "You read answers that AI assistants gave shoppers, and list the brands each answer names as options "
         "to buy, in the order they appear. Use brand names, not shops (Tesco, Amazon) unless the shop's own "
         "label is recommended (e.g. 'Tesco Finest'). Merge spellings of the same brand. "
+        "If the target is itself a shop or supermarket, list the shops named instead. "
         "Say whether the target brand (or one of its own product lines) is among them. Only count what the "
         "answer actually says. "
         'Reply with JSON only: {"answers": [{"id": "...", "brands": ["..."], "target_named": true|false, "target_position": 1-based position or null}]}',
@@ -168,7 +169,7 @@ def register_factory_shelf(app):
         ip = (request.headers.get("X-Forwarded-For", request.remote_addr or "") or "").split(",")[0].strip()
         now = time.time()
         _recent[ip] = [t for t in _recent.get(ip, []) if now - t < 3600]
-        if len(_recent[ip]) >= 3:
+        if len(_recent[ip]) >= 10:
             return jsonify({"error": "That's a lot of checks. Try again in an hour."}), 429
         today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         if _day["date"] != today:
