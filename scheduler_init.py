@@ -47,6 +47,20 @@ def init_scheduler(app):
             max_instances=1
         )
 
+        # Daily health check at 08:15 London: WhatsApps the owner only if something's broken
+        def _factory_health():
+            import factory_health
+            factory_health.run_scheduled()
+
+        scheduler.add_job(
+            _factory_health,
+            trigger=CronTrigger(hour=8, minute=15, timezone='Europe/London'),
+            id='factory_health',
+            name='Daily health check',
+            replace_existing=True,
+            max_instances=1
+        )
+
         # Start the scheduler
         if not scheduler.running:
             scheduler.start()

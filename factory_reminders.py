@@ -288,8 +288,12 @@ def run_reminders(now=None, dry=False):
     return {"sent": sent, "checked": len(log) if dry else None, "preview": log if dry else None}
 
 
+LAST_RUN = {"at": None}  # read by factory_health: proves the 15-minute job is still firing
+
+
 def run_scheduled():
     """Called by the scheduler every 15 minutes."""
+    LAST_RUN["at"] = datetime.now(UK)
     if not _hooks["send_wa"]:
         return
     try:
