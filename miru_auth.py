@@ -108,8 +108,83 @@ def _cors_for_factory(resp):
     return resp
 
 
+# --- Identity guard -----------------------------------------------------------
+# Many older routes take the user's phone number as proof of who they are
+# (?phone=, ?from_number=, ?wa=, ?token=+44..., X-User-Phone header), and
+# /api/user-token hands out a saves token for any phone. That let anyone who
+# knew a number read that person's data. This guard runs before every request:
+# a request that names a phone must come from someone signed in as that phone.
+# Long saves tokens (the ones in Miru's WhatsApp links) still work as before.
+
+PHONE_PARAMS = ("phone", "from_number", "wa", "whatsapp", "user_phone", "number", "token", "pin")
+PHONE_HEADERS = ("X-User-Phone",)
+GUARD_SKIP = ("/api/auth/",)
+GUARD_EXTRA_PATHS = ("/saves-login", "/api/user-token")
+LEGACY_PHONE_COOKIE = "miru_saves_phone"
+
+
+def _looks_like_phone(value: str) -> str:
+    v = (value or "").strip()
+    if not v or not re.fullmatch(r"(whatsapp:)?\+?[\d\s\-()]{10,20}", v):
+        return ""
+    return normalise_phone(v)
+
+
+def _claimed_phones():
+    claims = []
+    for k in PHONE_PARAMS:
+        for v in request.args.getlist(k):
+            p = _looks_like_phone(v)
+            if p:
+                claims.append((k, p))
+    for h in PHONE_HEADERS:
+        p = _looks_like_phone(request.headers.get(h, ""))
+        if p:
+            claims.append((h, p))
+    if request.path.startswith(GUARD_EXTRA_PATHS) and request.method == "POST":
+        for k in PHONE_PARAMS:
+            p = _looks_like_phone(request.form.get(k, ""))
+            if p:
+                claims.append((k, p))
+    return claims
+
+
+def _identity_guard():
+    path = request.path or ""
+    if request.method == "OPTIONS" or path.startswith(GUARD_SKIP):
+        return None
+    if not (path.startswith("/api/") or path.startswith(GUARD_EXTRA_PATHS)):
+        return None
+
+    # An old plain cookie holding a phone number is not proof. Hide it unless it matches the session.
+    legacy = request.cookies.get(LEGACY_PHONE_COOKIE)
+    me = None
+    if legacy:
+        me = session_phone()
+        if not me or normalise_phone(legacy) != me:
+            from werkzeug.datastructures import ImmutableMultiDict
+            request.cookies = ImmutableMultiDict(
+                [(k, v) for k, v in request.cookies.items(multi=True) if k != LEGACY_PHONE_COOKIE])
+
+    claims = _claimed_phones()
+    if not claims:
+        return None
+    if me is None:
+        me = session_phone()
+    if me and all(p == me for _, p in claims):
+        return None
+
+    print(f"[identity-guard] blocked {request.method} {path} "
+          f"(claims via {','.join(sorted({k for k, _ in claims}))}, signed_in={bool(me)})")
+    if path.startswith("/api/"):
+        return jsonify({"error": "sign_in_required", "signin": True,
+                        "message": "Sign in with the code Miru sends you on WhatsApp."}), 401
+    return make_response("Please sign in with the code Miru sends you on WhatsApp.", 401)
+
+
 def register_auth(app):
     app.after_request(_cors_for_factory)
+    app.before_request(_identity_guard)
 
     @app.route("/api/factory/me/messages", methods=["GET"])
     def factory_me_messages():

@@ -23915,10 +23915,56 @@ function _briefLoadLastReceipt() {
     savesLoad();
   }
 
+  // Sign in with a six-digit code sent on WhatsApp. Resolves when signed in, rejects if cancelled.
+  function _miruSignIn(phone) {
+    return new Promise(function(resolve, reject) {
+      var old = document.getElementById('miru-signin'); if (old) old.remove();
+      var w = document.createElement('div');
+      w.id = 'miru-signin';
+      w.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(20,33,61,.45);display:flex;align-items:center;justify-content:center;padding:16px';
+      w.innerHTML = '<div role="dialog" aria-modal="true" aria-labelledby="msi-t" style="background:var(--surface,#fff);color:var(--text,#14213d);border-radius:14px;max-width:340px;width:100%;padding:22px;box-shadow:0 10px 40px rgba(0,0,0,.25)">'
+        + '<div id="msi-t" style="font-weight:800;font-size:18px;margin-bottom:6px">Sign in to see your things</div>'
+        + '<div id="msi-msg" style="font-size:13px;line-height:1.5;color:var(--subtle,#555);margin-bottom:14px">Sending a code to your WhatsApp…</div>'
+        + '<input id="msi-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code" style="width:100%;box-sizing:border-box;border:1px solid var(--border,#ccc);border-radius:10px;padding:12px;font-size:18px;letter-spacing:4px;text-align:center;margin-bottom:10px">'
+        + '<div id="msi-err" style="display:none;color:#c0392b;font-size:13px;margin-bottom:10px"></div>'
+        + '<button id="msi-go" style="width:100%;background:#14213d;color:#fff;border:0;border-radius:10px;padding:12px;font-weight:700;font-size:15px;cursor:pointer">Sign in</button>'
+        + '<div style="display:flex;justify-content:space-between;margin-top:10px;font-size:13px"><button id="msi-again" style="background:none;border:0;color:inherit;text-decoration:underline;cursor:pointer;padding:0">Send a new code</button><button id="msi-x" style="background:none;border:0;color:inherit;text-decoration:underline;cursor:pointer;padding:0">Not now</button></div>'
+        + '</div>';
+      document.body.appendChild(w);
+      var msg = w.querySelector('#msi-msg'), err = w.querySelector('#msi-err'), inp = w.querySelector('#msi-code'), go = w.querySelector('#msi-go');
+      function showErr(t) { err.textContent = t; err.style.display = 'block'; }
+      function send() {
+        err.style.display = 'none';
+        fetch('/api/auth/request-code', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({phone: phone})})
+          .then(function(r){ return r.json(); })
+          .then(function(d){ if (d.ok) msg.textContent = 'We sent a code to ' + d.sent_to + ' on WhatsApp. Enter it here.'; else showErr(d.error || 'Could not send a code.'); })
+          .catch(function(){ showErr('Could not send a code. Try again.'); });
+      }
+      function done(ok) { w.remove(); ok ? resolve() : reject(new Error('signin cancelled')); }
+      go.onclick = function() {
+        go.disabled = true;
+        fetch('/api/auth/verify', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({phone: phone, code: inp.value})})
+          .then(function(r){ return r.json(); })
+          .then(function(d){ go.disabled = false; if (d.ok) done(true); else showErr(d.error || 'That code is not right.'); })
+          .catch(function(){ go.disabled = false; showErr('Could not sign you in. Try again.'); });
+      };
+      inp.onkeydown = function(e){ if (e.key === 'Enter') go.click(); if (e.key === 'Escape') done(false); };
+      w.querySelector('#msi-again').onclick = send;
+      w.querySelector('#msi-x').onclick = function(){ done(false); };
+      send();
+      setTimeout(function(){ inp.focus(); }, 50);
+    });
+  }
+  window._miruSignIn = _miruSignIn;
+
   async function _autoFetchToken(phone) {
     let p = phone.replace(/\s+/g, '');
     if (/^0\d{10}$/.test(p)) p = '+44' + p.slice(1);
-    const r = await fetch(`/api/user-token?phone=${encodeURIComponent(p)}`);
+    let r = await fetch(`/api/user-token?phone=${encodeURIComponent(p)}`);
+    if (r.status === 401) {
+      await _miruSignIn(p);
+      r = await fetch(`/api/user-token?phone=${encodeURIComponent(p)}`);
+    }
     const d = await r.json();
     if (!d.token) throw new Error("no token");
     return d.token;
@@ -23956,9 +24002,7 @@ function _briefLoadLastReceipt() {
     if (btn) { btn.textContent = "Loading…"; btn.disabled = true; }
     if (errEl) errEl.style.display = "none";
     try {
-      var tr = await fetch("/api/user-token?phone=" + encodeURIComponent(p));
-      var td = await tr.json();
-      if (!td.token) throw new Error("no token");
+      var td = { token: await _autoFetchToken(p) };
       localStorage.setItem("wa_saves_token", td.token);
       localStorage.setItem("miru_phone", p);
       var sr = await fetch("/api/wa-saves", { headers: {
