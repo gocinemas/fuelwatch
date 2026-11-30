@@ -90,17 +90,42 @@ def _records(from_number):
     return out
 
 
-def _pick(records, question):
+def _algolia_ids(terms, from_number):
+    """Record ids Algolia finds for these words, best first. Typo-tolerant, so till codes like
+    'MORETTI 660ML' or a misspelt question still match. Empty list if Algolia isn't available."""
+    if not terms or not from_number:
+        return []
+    try:
+        import library
+        clean = from_number.replace("whatsapp:", "").strip()
+        q = " ".join(list(terms)[:20])
+        res = library._saves_idx().search(q, {
+            "hitsPerPage": 30,
+            "filters": f'from_number:"{clean}" OR from_number:"whatsapp:{clean}"',
+            "optionalWords": q,
+            "attributesToRetrieve": ["objectID"],
+            "attributesToHighlight": [],
+        })
+        return [h.get("objectID") for h in res.get("hits", []) if h.get("objectID")]
+    except Exception:
+        return []
+
+
+def _pick(records, question, from_number=None):
     words = [w for w in re.findall(r"[a-z0-9&']+", question.lower()) if len(w) > 2 and w not in STOP]
     terms = set(words)
     for w in words:
         terms.update(SYNONYMS.get(w, []))
     if not terms:
         return records[:MAX_RECORDS]
+    # Algolia's matches count as strong hits; the word match below still runs as a safety net
+    boost = {rid: 3 for rid in _algolia_ids(terms, from_number)}
+    if from_number:
+        print(f"[factory-ask] algolia matches: {len(boost)}")
     scored = []
     for i, r in enumerate(records):
         hay = f"{r['merchant']} {r['category']} {r['text']}".lower()
-        s = sum(1 for t in terms if t in hay)
+        s = sum(1 for t in terms if t in hay) + boost.get(r.get("id"), 0)
         if s:
             scored.append((s, -i, r))
     if not scored:
@@ -186,7 +211,7 @@ def register_factory_ask(app):
             return jsonify({"error": "Couldn't read your receipts right now."}), 503
         if not recs:
             return jsonify({"answer": "You haven't saved anything with Miru yet. Send it a receipt or a photo on WhatsApp and ask again.", "sources": []})
-        picked = _pick(recs, question)
+        picked = _pick(recs, question, f"whatsapp:{phone}")
         res = None
         for recs_try in (picked, picked[:12]):
             try:

@@ -99,7 +99,7 @@ def check_ask_miru(phone):
     fails = []
     for q, expect in ASK_EVALS:
         try:
-            res = _ask_llm(q, _pick(recs, q)) or {}
+            res = _ask_llm(q, _pick(recs, q, f"whatsapp:{phone}")) or {}
         except Exception:
             res = {}
         ans = str(res.get("answer") or "").lower()
