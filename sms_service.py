@@ -45218,6 +45218,25 @@ register_factory_intro(app)
 from factory_deep import register_factory_deep
 register_factory_deep(app)
 
+# Pages served before the app.run() block below (routes after it never register under `python sms_service.py`).
+@app.route("/tools/fuel-price-race", methods=["GET"])
+def fuel_price_race_page():
+    """Animated bar race of national and postcode fuel prices (built by scripts/build_fuel_price_race.py)."""
+    return render_template("fuel_price_race.html")
+
+
+@app.route("/add-receipt", methods=["GET"])
+def add_receipt_page():
+    """Serve manual receipt entry form."""
+    return render_template("add_receipt.html")
+
+
+@app.route("/feedbin", methods=["GET"])
+def feedbin_dashboard():
+    """Serve Feedbin links dashboard."""
+    return render_template("feedbin.html")
+
+
 # ────────────────────────────────────────────────────────────────────────
 
 if __name__ == "__main__":
@@ -45306,24 +45325,6 @@ def api_intelligence_receipts():
         return jsonify(hub.get_receipts_insights())
     except Exception as e:
         return jsonify({"error": str(e)}), 500
-
-
-@app.route("/tools/fuel-price-race", methods=["GET"])
-def fuel_price_race_page():
-    """Animated bar race of national and postcode fuel prices (built by scripts/build_fuel_price_race.py)."""
-    return render_template("fuel_price_race.html")
-
-
-@app.route("/add-receipt", methods=["GET"])
-def add_receipt_page():
-    """Serve manual receipt entry form."""
-    return render_template("add_receipt.html")
-
-
-@app.route("/feedbin", methods=["GET"])
-def feedbin_dashboard():
-    """Serve Feedbin links dashboard."""
-    return render_template("feedbin.html")
 
 
 @app.route("/api/receipts/add", methods=["POST"])
