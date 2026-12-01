@@ -25,6 +25,10 @@ _cache = {}
 
 FUEL_WORDS = re.compile(r"\b(fuel|petrol|diesel|unleaded|pump|esso|shell|texaco|gulf|jet|bp)\b", re.I)
 GROCERS = ["Waitrose", "Tesco", "Sainsbury", "Morrisons", "Asda", "Aldi", "Lidl", "M&S", "Marks", "Co-op", "Ocado", "Iceland"]
+# The same kind of spend arrives under different names; count it once.
+CAT_MERGE = {"dining": "Eating out", "eating out": "Eating out", "eating out & coffee": "Eating out",
+             "coffee & lunch": "Eating out", "coffee": "Eating out", "restaurants": "Eating out", "takeaway": "Eating out",
+             "fuel & transport": "Transport", "travel": "Transport"}
 DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
 
@@ -253,7 +257,8 @@ def _insights(receipts, today):
         hist_months.append(d.strftime("%Y-%m"))
         d = d.replace(day=1)
     def cat(r):
-        return (r.get("category") or "Other").strip() or "Other"
+        c = (r.get("category") or "Other").strip() or "Other"
+        return CAT_MERGE.get(c.lower(), c)
     cur = Counter()
     hist = Counter()
     for r in rs:
