@@ -33,7 +33,8 @@ def _cached(key, fn):
     if hit and time.time() - hit[0] < CACHE_SECONDS:
         return hit[1]
     value = fn()
-    _cache[key] = (time.time(), value)
+    if value:  # never cache a failed lookup
+        _cache[key] = (time.time(), value)
     return value
 
 
@@ -281,7 +282,9 @@ _SP_BINS = (("Ref", "Rubbish"), ("Rec", "Recycling"), ("Gw", "Garden waste"))
 def _spelthorne_run(lookup_id, values):
     """Same lookups the council's form makes: open a form session, then run one named lookup."""
     s = requests.Session()
-    s.headers.update({"User-Agent": UA, "X-Requested-With": "XMLHttpRequest"})
+    s.headers.update({"User-Agent": UA})
+    s.get(SPELTHORNE_PAGE, timeout=20)  # sets the form cookies a browser would have
+    s.headers["X-Requested-With"] = "XMLHttpRequest"
     a = s.get(SPELTHORNE_BASE + "/authapi/isauthenticated",
               params={"uri": SPELTHORNE_PAGE, "hostname": "spelthorne-self.achieveservice.com",
                       "withCredentials": "true"}, timeout=20).json()
@@ -292,6 +295,8 @@ def _spelthorne_run(lookup_id, values):
                json={"formValues": {"Property details": {k: {"value": v} for k, v in values.items()}}},
                timeout=25)
     d = r.json() if r.status_code == 200 else {}
+    if d.get("status") != "done":
+        print(f"[bins] spelthorne {lookup_id} {r.status_code} {str(d.get('error'))[:200]}")
     rows = (((d.get("integration") or {}).get("transformed") or {}).get("rows_data")) or {}
     return list(rows.values()) if isinstance(rows, dict) else list(rows)
 
