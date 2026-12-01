@@ -297,6 +297,13 @@ def run_scheduled():
     if not _hooks["send_wa"]:
         return
     try:
+        import factory_missed_bin
+        n = factory_missed_bin.run_followups()
+        if n:
+            print(f"[missed-bin] follow-ups sent {n}")
+    except Exception as e:
+        print(f"[missed-bin] follow-ups failed: {e}")
+    try:
         out = run_reminders()
         if out["sent"]:
             print(f"[factory-reminders] sent {out['sent']}")
@@ -344,6 +351,8 @@ def register_factory_reminders(app, send_wa, cheapest_fuel):
         return d.get("trains") if d.get("filtered") else None
     _hooks["departures"] = _departures
     app.after_request(_cors_push)
+    from factory_missed_bin import register_missed_bin
+    register_missed_bin(app, send_wa)
     from miru_auth import session_phone
 
     @app.route("/api/factory/me/reminders", methods=["GET", "POST"])
