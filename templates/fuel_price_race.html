@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Fuel Price Race</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            margin: 0;
+            padding: 20px;
+        }
+        .chart-container {
+            width: 800px;
+            margin: 0 auto;
+        }
+        .date-display {
+            font-size: 24px;
+            font-weight: bold;
+            text-align: center;
+            margin-top: 10px;
+        }
+        #jsonInput {
+            width: 100%;
+            height: 200px;
+            margin-top: 20px;
+        }
+        .controls {
+            margin-top: 20px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        button {
+            padding: 10px;
+            font-size: 16px;
+            cursor: pointer;
+            margin-right: 10px;
+        }
+        .y-axis text {
+            font-size: 18px;
+        }
+    </style>
+</head>
+<body>
+    <div class="chart-container">
+        <h2>Fuel prices over time (pence per litre)</h2>
+        <div id="chart"></div>
+        <div class="date-display"></div>
+        <div class="controls">
+            <div>
+                <button id="resetBtn">Reset</button>
+                <button id="playPauseBtn">Pause</button>
+            </div>
+            <div>
+                <label for="speedSlider">Animation Speed: </label>
+                <input type="range" id="speedSlider" min="50" max="1000" value="100" step="50">
+                <span id="speedValue">100  ms</span>
+            </div>
+        </div>
+        <textarea id="jsonInput" placeholder="Enter JSON data here"></textarea>
+        <button id="parseJsonBtn">Parse JSON and Start Animation</button>
+    </div>
+
+    <script>
+        const margin = { top: 20, right: 20, bottom: 0, left: 280 };
+        const width = 800 - margin.left - margin.right;
+        const height = 600 - margin.top - margin.bottom;
+        const rowCount = 20;
+
+        const svg = d3.select("#chart")
+            .append("svg")
+            .attr("width", width + margin.left + margin.right)
+            .attr("height", height + margin.top + margin.bottom)
+            .append("g")
+            .attr("transform", `translate(${margin.left},${margin.top})`);
+
+        const x = d3.scaleLinear().range([0, width]);
+        const y = d3.scaleBand().range([0, height]).padding(0.1);
+
+        const xAxis = svg.append("g")
+            .attr("transform", `translate(0,${height})`)
+            .attr("class", "x-axis");
+
+        const yAxis = svg.append("g")
+            .attr("class", "y-axis");
+
+        let animationSpeed = 1000;
+        let animationTimeout;
+        let allData = [];
+        let uniqueDates = [];
+        let currentDateIndex = 0;
+        let isPlaying = true;
+
+        const color = d3.scaleOrdinal(d3.schemeCategory10);
+
+        function updateChart(data, date) {
+            const sortedData = data.sort((a, b) => b.elo - a.elo);
+            const paddedData = sortedData.slice(0, rowCount);
+            while (paddedData.length < rowCount) {
+                paddedData.push({ model: "", elo: 0 });
+            }
+
+            x.domain([0, d3.max(sortedData, d => d.elo) + 50]);
+            y.domain(paddedData.map((_, i) => i.toString()));
+
+            xAxis.transition().duration(animationSpeed).call(d3.axisBottom(x).ticks(5));
+            yAxis.transition().duration(animationSpeed).call(d3.axisLeft(y).tickFormat(i => paddedData[i].model));
+
+            const bars = svg.selectAll(".bar")
+                .data(paddedData, (d, i) => d.model || i);
+
+            bars.enter()
+                .append("rect")
+                .attr("class", "bar")
+                .attr("x", 0)
+                .attr("y", (d, i) => y(i.toString()))
+                .attr("height", y.bandwidth())
+                .attr("fill", d => d.model ? color(d.model) : "transparent")
+                .attr("width", 0)
+                .merge(bars)
+                .transition()
+                .duration(animationSpeed)
+                .attr("x", 0)
+                .attr("y", (d, i) => y(i.toString()))
+                .attr("width", d => x(d.elo))
+                .attr("height", y.bandwidth())
+                .attr("fill", d => d.model ? color(d.model) : "transparent");
+
+            bars.exit().remove();
+
+            const labels = svg.selectAll(".label")
+                .data(paddedData, (d, i) => d.model || i);
+
+            labels.enter()
+                .append("text")
+                .attr("class", "label")
+                .attr("x", d => x(d.elo) + 5)
+                .attr("y", (d, i) => y(i.toString()) + y.bandwidth() / 2)
+                .attr("dy", "0.35em")
+                .merge(labels)
+                .transition()
+                .duration(animationSpeed)
+                .attr("x", d => x(d.elo) + 5)
+                .attr("y", (d, i) => y(i.toString()) + y.bandwidth() / 2)
+                .text(d => d.elo ? Math.round(d.elo) : "");
+
+            labels.exit().remove();
+
+            d3.select(".date-display").text(date);
+        }
+
+        function animate() {
+            if (currentDateIndex >= uniqueDates.length) {
+                pauseAnimation();
+                return;
+            }
+            const currentDate = uniqueDates[currentDateIndex];
+            const currentData = allData.filter(d => d.date === currentDate);
+            updateChart(currentData, currentDate);
+            currentDateIndex++;
+            if (isPlaying) {
+                animationTimeout = setTimeout(animate, animationSpeed);
+            }
+        }
+
+        function resetAnimation() {
+            clearTimeout(animationTimeout);
+            currentDateIndex = 0;
+            isPlaying = true;
+            updatePlayPauseButton();
+            animate();
+        }
+
+        function pauseAnimation() {
+            isPlaying = false;
+            clearTimeout(animationTimeout);
+            updatePlayPauseButton();
+        }
+
+        function playAnimation() {
+            isPlaying = true;
+            updatePlayPauseButton();
+            animate();
+        }
+
+        function togglePlayPause() {
+            if (isPlaying) {
+                pauseAnimation();
+            } else {
+                if (currentDateIndex >= uniqueDates.length) {
+                    resetAnimation();
+                } else {
+                    playAnimation();
+                }
+            }
+        }
+
+        function updatePlayPauseButton() {
+            document.getElementById('playPauseBtn').textContent = isPlaying ? 'Pause' : 'Play';
+        }
+
+        function parseJSONInput() {
+            const jsonInput = document.getElementById('jsonInput').value;
+            try {
+                allData = JSON.parse(jsonInput);
+                uniqueDates = [...new Set(allData.map(d => d.date))].sort();
+                resetAnimation();
+            } catch (error) {
+                console.error("Invalid JSON:", error);
+                alert("Invalid JSON. Please check your input.");
+            }
+        }
+
+        document.getElementById('resetBtn').addEventListener('click', resetAnimation);
+        document.getElementById('playPauseBtn').addEventListener('click', togglePlayPause);
+        document.getElementById('parseJsonBtn').addEventListener('click', parseJSONInput);
+        document.getElementById('speedSlider').addEventListener('input', function() {
+            animationSpeed = parseInt(this.value);
+            document.getElementById('speedValue').textContent = `${animationSpeed} ms`;
+            if (isPlaying) {
+                clearTimeout(animationTimeout);
+                animate();
+            }
+        });
+
+        // Example data
+        const exampleData = [{"date": "2026-03-30T06:19", "model": "Petrol (national avg)", "elo": 151.5}, {"date": "2026-03-30T06:19", "model": "Diesel (national avg)", "elo": 156.7}, {"date": "2026-03-30T00:19", "model": "Petrol (national avg)", "elo": 151.8}, {"date": "2026-03-30T00:19", "model": "Diesel (national avg)", "elo": 157.0}, {"date": "2026-03-29T18:19", "model": "Petrol (national avg)", "elo": 152.1}, {"date": "2026-03-29T18:19", "model": "Diesel (national avg)", "elo": 157.3}, {"date": "2026-03-29T12:19", "model": "Petrol (national avg)", "elo": 152.4}, {"date": "2026-03-29T12:19", "model": "Diesel (national avg)", "elo": 157.6}, {"date": "2026-03-29T06:19", "model": "Petrol (national avg)", "elo": 152.7}, {"date": "2026-03-29T06:19", "model": "Diesel (national avg)", "elo": 157.9}, {"date": "2026-03-30T12:16", "model": "Petrol (national avg)", "elo": 151.26}, {"date": "2026-03-30T12:16", "model": "Diesel (national avg)", "elo": 178.21}, {"date": "2026-04-08T20:04", "model": "Petrol (national avg)", "elo": 158.43}, {"date": "2026-04-08T20:04", "model": "Diesel (national avg)", "elo": 190.55}, {"date": "2026-04-10T10:30", "model": "Petrol (national avg)", "elo": 158.59}, {"date": "2026-04-10T10:30", "model": "Diesel (national avg)", "elo": 190.75}, {"date": "2026-04-11T14:41", "model": "Petrol (national avg)", "elo": 158.97}, {"date": "2026-04-11T14:41", "model": "Diesel (national avg)", "elo": 191.32}, {"date": "2026-04-11T14:42", "model": "Petrol (national avg)", "elo": 158.97}, {"date": "2026-04-11T14:42", "model": "Diesel (national avg)", "elo": 191.32}, {"date": "2026-04-12T17:05", "model": "Petrol (national avg)", "elo": 158.98}, {"date": "2026-04-12T17:05", "model": "Diesel (national avg)", "elo": 191.33}, {"date": "2026-04-12T17:08", "model": "Petrol (national avg)", "elo": 158.98}, {"date": "2026-04-12T17:08", "model": "Diesel (national avg)", "elo": 191.33}, {"date": "2026-04-12T17:14", "model": "Petrol (national avg)", "elo": 157.92}, {"date": "2026-04-12T17:14", "model": "Diesel (national avg)", "elo": 189.89}, {"date": "2026-04-12T17:16", "model": "Petrol (national avg)", "elo": 158.98}, {"date": "2026-04-12T17:16", "model": "Diesel (national avg)", "elo": 191.33}, {"date": "2026-04-12T18:28", "model": "Petrol (national avg)", "elo": 159.09}, {"date": "2026-04-12T18:28", "model": "Diesel (national avg)", "elo": 192.03}, {"date": "2026-04-13T14:18", "model": "Petrol (national avg)", "elo": 158.97}, {"date": "2026-04-13T14:18", "model": "Diesel (national avg)", "elo": 191.39}, {"date": "2026-04-15T18:21", "model": "Petrol (national avg)", "elo": 158.93}, {"date": "2026-04-15T18:21", "model": "Diesel (national avg)", "elo": 191.49}, {"date": "2026-04-21T13:28", "model": "Petrol (national avg)", "elo": 157.89}, {"date": "2026-04-21T13:28", "model": "Diesel (national avg)", "elo": 190.28}, {"date": "2026-04-21T18:32", "model": "Petrol (national avg)", "elo": 157.89}, {"date": "2026-04-21T18:32", "model": "Diesel (national avg)", "elo": 190.27}, {"date": "2026-04-21T18:57", "model": "Petrol (national avg)", "elo": 157.89}, {"date": "2026-04-21T18:57", "model": "Diesel (national avg)", "elo": 190.27}, {"date": "2026-04-22T07:50", "model": "Petrol (national avg)", "elo": 157.88}, {"date": "2026-04-22T07:50", "model": "Diesel (national avg)", "elo": 190.25}, {"date": "2026-04-22T07:54", "model": "Petrol (national avg)", "elo": 157.88}, {"date": "2026-04-22T07:54", "model": "Diesel (national avg)", "elo": 190.25}, {"date": "2026-04-22T11:26", "model": "Petrol (national avg)", "elo": 157.78}, {"date": "2026-04-22T11:26", "model": "Diesel (national avg)", "elo": 190.11}, {"date": "2026-04-22T12:18", "model": "Petrol (national avg)", "elo": 157.75}, {"date": "2026-04-22T12:18", "model": "Diesel (national avg)", "elo": 190.06}, {"date": "2026-04-22T12:21", "model": "Petrol (national avg)", "elo": 157.75}, {"date": "2026-04-22T12:21", "model": "Diesel (national avg)", "elo": 190.06}, {"date": "2026-04-22T12:22", "model": "Petrol (national avg)", "elo": 157.75}, {"date": "2026-04-22T12:22", "model": "Diesel (national avg)", "elo": 190.06}, {"date": "2026-04-22T12:23", "model": "Petrol (national avg)", "elo": 157.75}, {"date": "2026-04-22T12:23", "model": "Diesel (national avg)", "elo": 190.06}, {"date": "2026-04-22T12:24", "model": "Petrol (national avg)", "elo": 157.75}, {"date": "2026-04-22T12:24", "model": "Diesel (national avg)", "elo": 190.06}, {"date": "2026-04-22T12:32", "model": "Petrol (national avg)", "elo": 157.75}, {"date": "2026-04-22T12:32", "model": "Diesel (national avg)", "elo": 190.06}, {"date": "2026-04-22T13:10", "model": "Petrol (national avg)", "elo": 157.75}, {"date": "2026-04-22T13:10", "model": "Diesel (national avg)", "elo": 190.06}, {"date": "2026-05-14T23:19", "model": "Petrol (national avg)", "elo": 157.02}, {"date": "2026-05-14T23:19", "model": "Diesel (national avg)", "elo": 187.11}, {"date": "2026-05-14T23:32", "model": "Petrol (national avg)", "elo": 157.02}, {"date": "2026-05-14T23:32", "model": "Diesel (national avg)", "elo": 187.11}, {"date": "2026-05-18T09:39", "model": "Petrol (national avg)", "elo": 157.1}, {"date": "2026-05-18T09:39", "model": "Diesel (national avg)", "elo": 186.85}, {"date": "2026-05-19T17:57", "model": "Petrol (national avg)", "elo": 157.38}, {"date": "2026-05-19T17:57", "model": "Diesel (national avg)", "elo": 186.68}, {"date": "2026-05-19T18:04", "model": "Petrol (national avg)", "elo": 157.38}, {"date": "2026-05-19T18:04", "model": "Diesel (national avg)", "elo": 186.68}, {"date": "2026-05-19T18:08", "model": "Petrol (national avg)", "elo": 157.38}, {"date": "2026-05-19T18:08", "model": "Diesel (national avg)", "elo": 186.68}, {"date": "2026-03-30T06:19", "model": "KT16 0DA petrol (cheapest-to-avg)", "elo": 151.1}, {"date": "2026-03-30T00:19", "model": "KT16 0DA petrol (cheapest-to-avg)", "elo": 151.3}, {"date": "2026-03-29T18:19", "model": "KT16 0DA petrol (cheapest-to-avg)", "elo": 151.5}, {"date": "2026-03-29T12:19", "model": "KT16 0DA petrol (cheapest-to-avg)", "elo": 151.7}, {"date": "2026-03-29T06:19", "model": "KT16 0DA petrol (cheapest-to-avg)", "elo": 151.9}, {"date": "2026-03-30T12:17", "model": "KT16 0DA petrol (cheapest-to-avg)", "elo": 151.11}, {"date": "2026-04-08T20:21", "model": "KT16 0DA petrol (cheapest-to-avg)", "elo": 158.17}, {"date": "2026-04-10T10:30", "model": "KT16 0DA petrol (cheapest-to-avg)", "elo": 158.33}, {"date": "2026-04-10T10:39", "model": "KT16 0DA petrol (cheapest-to-avg)", "elo": 159.1}, {"date": "2026-04-11T14:41", "model": "KT16 0DA petrol (cheapest-to-avg)", "elo": 158.94}, {"date": "2026-04-11T14:42", "model": "KT16 0DA petrol (cheapest-to-avg)", "elo": 158.9}, {"date": "2026-04-12T17:05", "model": "KT16 0DA petrol (cheapest-to-avg)", "elo": 158.94}, {"date": "2026-04-13T14:18", "model": "KT16 0DA petrol (cheapest-to-avg)", "elo": 158.94}, {"date": "2026-04-15T18:42", "model": "KT16 0DA petrol (cheapest-to-avg)", "elo": 158.94}, {"date": "2026-04-21T13:28", "model": "KT16 0DA petrol (cheapest-to-avg)", "elo": 157.61}, {"date": "2026-04-21T18:32", "model": "KT16 0DA petrol (cheapest-to-avg)", "elo": 157.61}, {"date": "2026-04-22T07:50", "model": "KT16 0DA petrol (cheapest-to-avg)", "elo": 157.61}, {"date": "2026-04-22T07:54", "model": "KT16 0DA petrol (cheapest-to-avg)", "elo": 157.61}, {"date": "2026-04-12T17:08", "model": "TW20 0YJ petrol (cheapest-to-avg)", "elo": 159.54}, {"date": "2026-04-12T17:16", "model": "TW20 0YJ petrol (cheapest-to-avg)", "elo": 160.7}, {"date": "2026-04-12T18:28", "model": "TW20 0YJ petrol (cheapest-to-avg)", "elo": 160.57}, {"date": "2026-04-21T18:57", "model": "TW3 3SF petrol (cheapest-to-avg)", "elo": 158.87}];
+        document.getElementById('jsonInput').value = JSON.stringify(exampleData, null, 2);
+        parseJSONInput();
+    </script>
+</body>
+</html>
