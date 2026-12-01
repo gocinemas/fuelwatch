@@ -267,7 +267,80 @@ def _lichfield_dates(uprn):
             "checked": datetime.now().date().isoformat()}
 
 
+SPELTHORNE_BASE = "https://spelthorne-self.achieveservice.com"
+SPELTHORNE_PAGE = (SPELTHORNE_BASE + "/en/AchieveForms/?mode=fill&consentMessage=yes"
+                   "&form_uri=sandbox-publish://AF-Process-8d0df9d6-6bd0-487e-bbfe-38815dcc780d/"
+                   "AF-Stage-bce7fc80-bcd7-45f1-bf55-a76d38dbebba/definition.json&process=1"
+                   "&process_uri=sandbox-processes://AF-Process-8d0df9d6-6bd0-487e-bbfe-38815dcc780d"
+                   "&process_id=AF-Process-8d0df9d6-6bd0-487e-bbfe-38815dcc780d&noLoginPrompt=1")
+SPELTHORNE_MISSED = SPELTHORNE_BASE + "/service/Waste_Collection"
+_SP_ADDR, _SP_DATES = "59b4477d6d84e", "66042a164c9a5"
+_SP_BINS = (("Ref", "Rubbish"), ("Rec", "Recycling"), ("Gw", "Garden waste"))
+
+
+def _spelthorne_run(lookup_id, values):
+    """Same lookups the council's form makes: open a form session, then run one named lookup."""
+    s = requests.Session()
+    s.headers.update({"User-Agent": UA, "X-Requested-With": "XMLHttpRequest"})
+    a = s.get(SPELTHORNE_BASE + "/authapi/isauthenticated",
+              params={"uri": SPELTHORNE_PAGE, "hostname": "spelthorne-self.achieveservice.com",
+                      "withCredentials": "true"}, timeout=20).json()
+    r = s.post(SPELTHORNE_BASE + "/apibroker/runLookup",
+               params={"id": lookup_id, "repeat_against": "", "noRetry": "true", "log_id": "",
+                       "app_name": "AF-Renderer::Self", "_": int(time.time() * 1000),
+                       "sid": a.get("auth-session", "")},
+               json={"formValues": {"Property details": {k: {"value": v} for k, v in values.items()}}},
+               timeout=25)
+    d = r.json() if r.status_code == 200 else {}
+    rows = (((d.get("integration") or {}).get("transformed") or {}).get("rows_data")) or {}
+    return list(rows.values()) if isinstance(rows, dict) else list(rows)
+
+
+def _spelthorne_addresses(postcode):
+    rows = _spelthorne_run(_SP_ADDR, {"postalcode": postcode.strip().upper()})
+    return [{"id": str(r["value"]), "label": (r.get("display") or "").strip()}
+            for r in rows if str(r.get("value") or "").isdigit()
+            and not (r.get("display") or "").upper().startswith("STREET RECORD")]
+
+
+def _spelthorne_parse(row, today=None):
+    """Row has RefNextCollection, RecNextCollection, GwNextCollection (plus Prev and Status).
+    Returns the next date for each bin, and the last one with its status for missed-bin checks."""
+    from datetime import date
+    today = today or date.today()
+    out, last = [], []
+    for key, name in _SP_BINS:
+        nxt, prev = (row.get(key + "NextCollection") or "")[:10], (row.get(key + "PrevCollection") or "")[:10]
+        if re.match(r"\d{4}-\d\d-\d\d$", nxt) and nxt >= today.isoformat():
+            out.append({"bin": name, "date": nxt})
+        if re.match(r"\d{4}-\d\d-\d\d$", prev):
+            last.append({"bin": name, "date": prev, "status": row.get(key + "PrevStatus") or ""})
+    return sorted(out, key=lambda c: (c["date"], c["bin"])), last
+
+
+def _spelthorne_dates(uprn):
+    from datetime import date, datetime, timedelta
+    today = date.today()
+    rows = _spelthorne_run(_SP_DATES, {"uprn1": str(uprn),
+                                       "last2Weeks": (today - timedelta(days=14)).isoformat(),
+                                       "endDate": (today + timedelta(days=14)).isoformat()})
+    if not rows:
+        return None
+    collections, last = _spelthorne_parse(rows[0], today)
+    return {"collections": collections, "last": last,
+            "note": "Garden waste only applies if you subscribe.",
+            "missed_bin_page": SPELTHORNE_MISSED,
+            "source": "Spelthorne Borough Council waste collection dates",
+            "checked": datetime.now().date().isoformat()}
+
+
 CONNECTORS = {
+    "E07000213": {  # Spelthorne
+        "name": "Spelthorne",
+        "addresses": _spelthorne_addresses,
+        "dates": _spelthorne_dates,
+        "page": SPELTHORNE_PAGE,
+    },
     "E07000212": {  # Runnymede
         "name": "Runnymede",
         "addresses": _runnymede_addresses,
