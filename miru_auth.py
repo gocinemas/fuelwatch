@@ -185,6 +185,8 @@ def _identity_guard():
 def register_auth(app):
     app.after_request(_cors_for_factory)
     app.before_request(_identity_guard)
+    from miru_join import register_join
+    register_join(app)
 
     @app.route("/api/factory/me/messages", methods=["GET"])
     def factory_me_messages():
