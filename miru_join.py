@@ -119,9 +119,13 @@ def register_join(app):
         except Exception as e:
             app.logger.warning(f"[join] start failed: {e}")
             return jsonify({"error": "Could not start. Try again."}), 500
-        number = WA_FROM.replace("whatsapp:", "").lstrip("+")
+        sender = os.environ.get("TWILIO_WHATSAPP_FROM", "").strip() or WA_FROM
+        number = sender.replace("whatsapp:", "").strip().lstrip("+")
         text = f"Hi Miru, link me: {code}"
+        sandbox = number == "14155238886"
         return jsonify({"code": code, "secret": secret, "number": "+" + number, "text": text,
+                        "sandbox": sandbox,
+                        "sandbox_join": "join hearing-never" if sandbox else "",
                         "wa_link": f"https://wa.me/{number}?text={text.replace(' ', '%20').replace(':', '%3A')}",
                         "expires_in": JOIN_TTL_MIN * 60})
 
