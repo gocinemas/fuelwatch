@@ -276,6 +276,7 @@ SPELTHORNE_PAGE = (SPELTHORNE_BASE + "/en/AchieveForms/?mode=fill&consentMessage
                    "&process_id=AF-Process-8d0df9d6-6bd0-487e-bbfe-38815dcc780d&noLoginPrompt=1")
 SPELTHORNE_MISSED = SPELTHORNE_BASE + "/service/Waste_Collection"
 _SP_ADDR, _SP_DATES = "59b4477d6d84e", "66042a164c9a5"
+_SP_LAST = ""
 _SP_BINS = (("Ref", "Rubbish"), ("Rec", "Recycling"), ("Gw", "Garden waste"))
 
 
@@ -295,6 +296,8 @@ def _spelthorne_run(lookup_id, values):
                json={"formValues": {"Property details": {k: {"value": v} for k, v in values.items()}}},
                timeout=25)
     d = r.json() if r.status_code == 200 else {}
+    global _SP_LAST
+    _SP_LAST = f"{lookup_id} http {r.status_code} {d.get('status')} {str(d.get('error'))[:200]}"
     if d.get("status") != "done":
         print(f"[bins] spelthorne {lookup_id} {r.status_code} {str(d.get('error'))[:200]}")
     rows = (((d.get("integration") or {}).get("transformed") or {}).get("rows_data")) or {}
@@ -792,5 +795,6 @@ def dates_for(pc, uprn):
     if not out or not out.get("collections"):
         _cache.pop(f"dates:{council.get('code')}:{uprn}", None)
         return {"error": "The council's checker didn't give dates for this address. Check on their site.",
-                "council_page": conn.get("page")}, 502
+                "council_page": conn.get("page"),
+                "detail": _SP_LAST if council.get("code") == "E07000213" else ""}, 502
     return out, 200
