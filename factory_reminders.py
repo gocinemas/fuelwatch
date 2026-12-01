@@ -353,6 +353,8 @@ def register_factory_reminders(app, send_wa, cheapest_fuel):
     app.after_request(_cors_push)
     from factory_missed_bin import register_missed_bin
     register_missed_bin(app, send_wa)
+    from factory_gmail_access import register_gmail_access
+    register_gmail_access(app, send_wa)
     from miru_auth import session_phone
 
     @app.route("/api/factory/me/reminders", methods=["GET", "POST"])
