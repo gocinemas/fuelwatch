@@ -15863,6 +15863,8 @@ def _v2_save_recurring(from_number: str, activity: dict) -> None:
                 "device_id": from_number, "type": "recurring_activities",
                 "label": "recurring_activities", "data": activities,
             }).execute()
+        # Refresh the brief straight away, whichever way the club was added (app or WhatsApp)
+        _v2_brief_cache.pop(from_number, None)
     except Exception as _e:
         print(f"[recurring] save error: {_e}")
 
@@ -30549,8 +30551,8 @@ def _whatsapp_reply_inner():
         _ay_name = _all_year_m.group(1).strip().lower()
         try:
             sb = lib._sb()
-            _plain = from_number.replace("whatsapp:", "").strip()
-            rows = sb.table("ma_details").select("id,data").eq("device_id", _plain) \
+            # Clubs are saved under the full "whatsapp:+44..." number (see _v2_save_recurring)
+            rows = sb.table("ma_details").select("id,data").eq("device_id", from_number) \
                 .eq("type", "recurring_activities").limit(1).execute().data or []
             if rows:
                 activities = list(rows[0].get("data") or [])
@@ -30560,6 +30562,7 @@ def _whatsapp_reply_inner():
                         if _ay_name in a.get("activity","").lower():
                             a["all_year"] = True
                     sb.table("ma_details").update({"data": activities}).eq("id", rows[0]["id"]).execute()
+                    _v2_brief_cache.pop(from_number, None)
                     _ay_label = _matched[0].get("activity","").title()
                     resp.message(f"✅ *{_ay_label}* marked as all year — it'll show in your brief during school holidays too.")
                     return str(resp)
