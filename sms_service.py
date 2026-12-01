@@ -45220,6 +45220,17 @@ register_factory_deep(app)
 
 # ────────────────────────────────────────────────────────────────────────
 
+if __name__ == "__main__":
+    print("🚀 Miru running on port 8080")
+    print("\nFor local testing with Twilio webhooks:")
+    print("  1. Install ngrok: https://ngrok.com/download")
+    print("  2. Run: ngrok http 5000")
+    print("\nThen set your Twilio webhook to:")
+    print("  https://YOUR-NGROK-URL/sms\n")
+    port = int(os.environ.get("PORT", 8080))
+    app.run(debug=False, host="0.0.0.0", port=port)
+
+
 # ── UNIFIED INTELLIGENCE HUB API ──────────────────────────────────────────
 
 @app.route("/api/intelligence/hub", methods=["GET"])
