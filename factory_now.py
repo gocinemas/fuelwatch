@@ -173,7 +173,145 @@ def _patterns(recs, week, today):
         if n >= 3 and n >= 0.4 * sum(1 for s, _ in visits if s == shop):
             soon = "tomorrow" if (today.weekday() + 1) % 7 == wd else ("today" if today.weekday() == wd else "")
             out.append({"kind": "shop", "title": f"{shop} on {DAYS[wd]}s",
-                        "detail": f"{n} of your last {shop} shops were on a {DAYS[wd]}." + (f" That's {soon}." if soon else "")})
+                        "detail": f"{n} of your last {sum(1 for s_, _ in visits if s_ == shop)} {shop} shops were on a {DAYS[wd]}." + (f" That's {soon}." if soon else "")})
+    return out
+
+
+def _dedupe(receipts):
+    """The same receipt is often sent twice. Same shop, day and total counts once."""
+    seen, out = set(), []
+    for r in receipts:
+        k = (re.sub(r"\W", "", (r.get("merchant") or "").lower())[:12], r.get("shop_date"), r.get("total"))
+        if k in seen:
+            continue
+        seen.add(k)
+        out.append(r)
+    return out
+
+
+def _month_key(d):
+    return d[:7]
+
+
+def _money(receipts, today):
+    """This month so far against the same point last month, and where it's heading."""
+    rs = [r for r in receipts if r.get("total") is not None]
+    this_m = today.strftime("%Y-%m")
+    first = today.replace(day=1)
+    last_m_end = first - timedelta(days=1)
+    last_m = last_m_end.strftime("%Y-%m")
+    so_far = sum(r["total"] for r in rs if _month_key(r["shop_date"]) == this_m)
+    same_point = sum(r["total"] for r in rs if _month_key(r["shop_date"]) == last_m
+                     and int(r["shop_date"][8:10]) <= today.day)
+    last_total = sum(r["total"] for r in rs if _month_key(r["shop_date"]) == last_m)
+    prev_end = last_m_end.replace(day=1) - timedelta(days=1)
+    prev_total = sum(r["total"] for r in rs if _month_key(r["shop_date"]) == prev_end.strftime("%Y-%m"))
+    days_in = (first.replace(month=first.month % 12 + 1, year=first.year + (first.month == 12)) - first).days
+    projection = so_far / today.day * days_in if today.day >= 7 and so_far else None
+    return {
+        "month": today.strftime("%B"), "so_far": round(so_far, 2),
+        "last_month": last_m_end.strftime("%B"), "last_month_total": round(last_total, 2),
+        "same_point_last_month": round(same_point, 2),
+        "pace_pct": round((so_far - same_point) / same_point * 100) if same_point and today.day >= 5 else None,
+        "projection": round(projection) if projection else None,
+        "month_before": prev_end.strftime("%B"), "month_before_total": round(prev_total, 2),
+        "new_month": today.day <= 4,
+    }
+
+
+def _insights(receipts, today):
+    """Ranked observations over the person's receipts. Fixed rules, no AI. Higher weight shows first."""
+    out = []
+    rs = [r for r in receipts if r.get("total") is not None and r.get("shop_date")]
+    if not rs:
+        return out
+    m = _money(rs, today)
+
+    # 1. Month story
+    if m["new_month"] and m["last_month_total"]:
+        if m["month_before_total"]:
+            pct = round((m["last_month_total"] - m["month_before_total"]) / m["month_before_total"] * 100)
+            word = "more" if pct > 0 else "less"
+            out.append({"kind": "month", "weight": 90, "title": f"{m['last_month']} finished at £{m['last_month_total']:,.0f}",
+                        "detail": f"{abs(pct)}% {word} than {m['month_before']} (£{m['month_before_total']:,.0f})."})
+        else:
+            out.append({"kind": "month", "weight": 80, "title": f"{m['last_month']} finished at £{m['last_month_total']:,.0f}", "detail": ""})
+    elif m["pace_pct"] is not None and abs(m["pace_pct"]) >= 15:
+        word = "ahead of" if m["pace_pct"] > 0 else "behind"
+        proj = f" On this pace, about £{m['projection']:,} by the end of {m['month']}." if m["projection"] else ""
+        out.append({"kind": "month", "weight": 85 if m["pace_pct"] > 0 else 60,
+                    "title": f"{abs(m['pace_pct'])}% {word} {m['last_month']}",
+                    "detail": f"£{m['so_far']:,.0f} so far against £{m['same_point_last_month']:,.0f} by this day last month.{proj}"})
+
+    # 2. Categories rising against their 3-month average (looks at the last full month on a new month)
+    ref = today if not m["new_month"] else today.replace(day=1) - timedelta(days=1)
+    ref_m = ref.strftime("%Y-%m")
+    hist_months = []
+    d = ref.replace(day=1)
+    for _ in range(3):
+        d = d - timedelta(days=1)
+        hist_months.append(d.strftime("%Y-%m"))
+        d = d.replace(day=1)
+    def cat(r):
+        return (r.get("category") or "Other").strip() or "Other"
+    cur = Counter()
+    hist = Counter()
+    for r in rs:
+        mk = _month_key(r["shop_date"])
+        if mk == ref_m:
+            cur[cat(r)] += r["total"]
+        elif mk in hist_months:
+            hist[cat(r)] += r["total"] / 3
+    frac = 1 if m["new_month"] else min(1, ref.day / 30)
+    for c, v in cur.most_common(6):
+        avg = hist.get(c, 0) * frac
+        if avg >= 20 and v >= avg * 1.4 and v - avg >= 30:
+            out.append({"kind": "category", "weight": 70 + min(20, int((v / avg - 1) * 10)),
+                        "title": f"{c} is up {round((v / avg - 1) * 100)}%",
+                        "detail": f"£{v:,.0f} in {ref.strftime('%B')}{' so far' if not m['new_month'] else ''}, against a usual £{avg:,.0f}."})
+
+    # 3. An unusual spend: much bigger than that shop's usual
+    by_shop = {}
+    for r in rs:
+        k = re.sub(r"\W", "", r["merchant"].lower())[:10]
+        by_shop.setdefault(k, []).append(r)
+    recent_cut = (today - timedelta(days=10)).isoformat()
+    for k, items in by_shop.items():
+        if len(items) < 3:
+            continue
+        typical = median([x["total"] for x in items])
+        for x in items:
+            if x["shop_date"] >= recent_cut and typical > 0 and x["total"] >= typical * 2.5 and x["total"] - typical >= 25:
+                out.append({"kind": "unusual", "weight": 75,
+                            "title": f"Bigger than usual at {x['merchant'].split(' (')[0].split(' -')[0]}",
+                            "detail": f"£{x['total']:,.2f} on {date.fromisoformat(x['shop_date']).strftime('%a %d %b')}. You usually spend about £{typical:,.0f} there."})
+                break
+
+    # 4. Things that look like subscriptions: same shop, similar amount, roughly monthly
+    for k, items in by_shop.items():
+        items = sorted(items, key=lambda x: x["shop_date"])
+        if len(items) < 3:
+            continue
+        last3 = items[-3:]
+        amts = [x["total"] for x in last3]
+        gaps = [(date.fromisoformat(b["shop_date"]) - date.fromisoformat(a["shop_date"])).days for a, b in zip(last3, last3[1:])]
+        if max(amts) - min(amts) <= max(1.0, 0.05 * max(amts)) and all(25 <= g <= 35 for g in gaps):
+            nxt = date.fromisoformat(last3[-1]["shop_date"]) + timedelta(days=round(sum(gaps) / len(gaps)))
+            out.append({"kind": "recurring", "weight": 55,
+                        "title": f"{last3[-1]['merchant'].split(' (')[0]} looks monthly",
+                        "detail": f"About £{amts[-1]:,.2f} each time. Next one around {nxt.day} {nxt.strftime('%b')}."})
+
+    # 5. Your big day of the week
+    wd = Counter()
+    for r in rs:
+        if r["shop_date"] >= (today - timedelta(days=90)).isoformat():
+            wd[date.fromisoformat(r["shop_date"]).weekday()] += r["total"]
+    if wd and sum(wd.values()) > 100:
+        day_, amt = wd.most_common(1)[0]
+        share = amt / sum(wd.values())
+        if share >= 0.25:
+            out.append({"kind": "weekday", "weight": 40, "title": f"{DAYS[day_]}s are your big spend day",
+                        "detail": f"{round(share * 100)}% of the last three months' spending lands on a {DAYS[day_]}."})
     return out
 
 
@@ -206,9 +344,15 @@ def register_factory_now(app):
         except Exception:
             recs = []
 
+        receipts = _dedupe([r for r in recs if r["kind"] == "receipt"])
+        base = [p for p in _patterns(receipts, week, now.date()) if p["kind"] != "spend"]
+        for p in base:
+            p.setdefault("weight", {"fuel": 65, "shop": 45}.get(p["kind"], 30))
+        ranked = sorted(base + _insights(receipts, now.date()), key=lambda p: -p["weight"])
         out = {
             "now": _right_now(brief, now) if brief else [],
-            "patterns": _patterns(recs, week, now.date()),
+            "patterns": ranked[:4],
+            "money": _money(receipts, now.date()),
             "brief": brief.get("brief") or "",
             "time_mode": brief.get("time_mode") or ("morning" if now.hour < 12 else "afternoon" if now.hour < 17 else "evening"),
             "at": now.strftime("%H:%M"),
