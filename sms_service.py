@@ -45180,6 +45180,12 @@ def api_intelligence_receipts():
         return jsonify({"error": str(e)}), 500
 
 
+@app.route("/fuel-price-race", methods=["GET"])
+def fuel_price_race_page():
+    """Animated bar race of national and postcode fuel prices (built by scripts/build_fuel_price_race.py)."""
+    return render_template("fuel_price_race.html")
+
+
 @app.route("/add-receipt", methods=["GET"])
 def add_receipt_page():
     """Serve manual receipt entry form."""
