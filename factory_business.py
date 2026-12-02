@@ -22,6 +22,7 @@ import json
 import os
 import re
 import socket
+import threading
 import time
 import uuid
 from datetime import datetime, timezone
@@ -163,7 +164,51 @@ _gcount = {"day": "", "n": 0}
 PLACE_FIELDS = ["displayName", "formattedAddress", "websiteUri", "rating", "userRatingCount", "googleMapsUri", "businessStatus",
                 "regularOpeningHours.weekdayDescriptions", "nationalPhoneNumber", "pureServiceAreaBusiness",
                 "primaryType"]
-PLACE_ID = re.compile(r"^[A-Za-z0-9_-]{10,300}$")
+PLACE_ID = re.compile(r"^(osm:[NWR][0-9]+|[A-Za-z0-9_-]{10,300})$")   # osm:N123 from OpenStreetMap, else a Google place id
+
+# OpenStreetMap (Nominatim) is free, so it finds the candidates. Google is only used for one counted lookup per scan.
+NOMINATIM = "https://nominatim.openstreetmap.org"
+NOMINATIM_UA = "HumanAgency-Factory/1.0 (humanagency.co/factory)"
+_nom_lock = threading.Lock()
+_nom_last = [0.0]
+
+
+def _nominatim(path, params):
+    """One polite call at a time, max about 1 a second (Nominatim's usage policy)."""
+    with _nom_lock:
+        wait = 1.1 - (time.time() - _nom_last[0])
+        if wait > 0:
+            time.sleep(wait)
+        _nom_last[0] = time.time()
+    try:
+        r = requests.get(f"{NOMINATIM}/{path}", timeout=8, headers={"User-Agent": NOMINATIM_UA},
+                         params={**params, "format": "jsonv2", "extratags": 1, "addressdetails": 1})
+        return r.json() if r.status_code == 200 else []
+    except Exception as e:
+        print(f"[biz osm] {str(e)[:120]}")
+        return []
+
+
+def _osm_candidates(business, postcode="", lat=None, lng=None):
+    params = {"q": f"{business} {postcode}".strip(), "countrycodes": "gb", "limit": 5}
+    if lat is not None and lng is not None:
+        # Bias towards the visitor, don't restrict to it
+        params.update(viewbox=f"{lng - 0.05},{lat + 0.05},{lng + 0.05},{lat - 0.05}", bounded=0)
+    out = []
+    for x in _nominatim("search", params):
+        name = x.get("name") or ""
+        if name and x.get("osm_id") and x.get("osm_type"):
+            out.append({"id": f"osm:{x['osm_type'][:1].upper()}{x['osm_id']}", "name": name,
+                        "address": x.get("display_name", "")})
+    return out
+
+
+def _osm_lookup(place_id):
+    m = re.match(r"^osm:([NWR])([0-9]+)$", place_id or "")
+    if not m:
+        return None
+    res = _nominatim("lookup", {"osm_ids": m.group(1) + m.group(2)})
+    return res[0] if res else None
 
 
 def _gkey_ok():
@@ -181,24 +226,9 @@ def _gkey_ok():
 
 
 def google_candidates(business, postcode="", lat=None, lng=None):
-    """Up to 5 Google Maps listings matching the name near the postcode (or the visitor's location),
-    so the owner can pick theirs instead of us guessing. Cheap fields only."""
-    key, skip = _gkey_ok()
-    if not key:
-        return skip or {"skipped": "not set up"}
-    body = {"textQuery": f"{business} {postcode}".strip(), "regionCode": "GB", "maxResultCount": 5}
-    if lat is not None and lng is not None:
-        body["locationBias"] = {"circle": {"center": {"latitude": lat, "longitude": lng}, "radius": 3000.0}}
-    try:
-        r = requests.post("https://places.googleapis.com/v1/places:searchText", timeout=8, json=body,
-                          headers={"X-Goog-Api-Key": key, "Content-Type": "application/json",
-                                   "X-Goog-FieldMask": "places.id,places.displayName,places.formattedAddress"})
-        places = (r.json() or {}).get("places") or []
-    except Exception as e:
-        print(f"[biz-find] google: {str(e)[:120]}")
-        return {"skipped": "error"}
-    return [{"id": p.get("id"), "name": (p.get("displayName") or {}).get("text", ""), "address": p.get("formattedAddress", "")}
-            for p in places if p.get("id")]
+    """Up to 5 businesses matching the name near the postcode (or the visitor's location), so the owner can
+    pick theirs. Free: OpenStreetMap. Google is not called here."""
+    return _osm_candidates(business, postcode, lat, lng)
 
 
 def _listing(p, name):
@@ -216,6 +246,13 @@ def _listing(p, name):
 def google_listing(business, postcode, place_id=""):
     """The business's Google Maps listing. With place_id (picked by the owner) it's exact; otherwise one search
     by name and postcode, counted only if the name looks like theirs. None if not set up."""
+    if place_id.startswith("osm:"):
+        # Picked from OpenStreetMap: take the name from there, then check Google by that name (one counted lookup)
+        osm = _osm_lookup(place_id)
+        if not osm:
+            return {"found": False}
+        business = osm.get("name") or business
+        place_id = ""
     key, skip = _gkey_ok()
     if not key:
         return skip
