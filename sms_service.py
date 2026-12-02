@@ -33556,16 +33556,62 @@ def _hint_to_query(provider: str) -> str:
     return f'"{safe}" newer_than:5y'
 
 
+# ── Gmail scan registry: which devices have a scan running in this process ──
+# If the DB says "scanning" but nothing is registered here, the scan was lost
+# (server restart or deploy) and is reported as "interrupted" instead of hanging.
+_MA_SCAN_LOCK = _threading_early.Lock()
+_MA_SCANS = {}                    # device_id -> {"started": iso, "step": str, "found": int}
+_MA_SCAN_MAX_EXTRACTS = 60        # cap on emails read by the model per scan
+
+
+def _ma_scan_step(device_id, step=None, found=None):
+    with _MA_SCAN_LOCK:
+        st = _MA_SCANS.get(device_id)
+        if st is not None:
+            if step is not None:
+                st["step"] = step
+            if found is not None:
+                st["found"] = found
+
+
+def _ma_scan_db(device_id, **fields):
+    for _attempt in range(3):
+        try:
+            lib._sb().table("ma_gmail_tokens").update(fields).eq("device_id", device_id).execute()
+            return True
+        except Exception as e:
+            print(f"[ma gmail scan] db update attempt {_attempt+1} error: {e}")
+            time.sleep(1)
+    return False
+
+
 def _ma_gmail_scan_bg(device_id: str, access_token: str, refresh_token: str, from_number: str = "", provider_hints: list | None = None):
-    """Background: scan Gmail for household accounts, extract, store as pending records."""
+    """Run one Gmail scan. Always ends in a known state: done, error or auth_error. Never wipes pending on failure."""
+    with _MA_SCAN_LOCK:
+        _MA_SCANS.setdefault(device_id, {"started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "step": "Starting", "found": 0})
+    try:
+        _ma_gmail_scan_bg_inner(device_id, access_token, refresh_token, from_number, provider_hints=provider_hints)
+    except Exception as e:
+        print(f"[ma gmail scan] crashed: {e}")
+        _ma_scan_db(device_id, scan_status="error")
+    finally:
+        with _MA_SCAN_LOCK:
+            _MA_SCANS.pop(device_id, None)
+
+
+def _ma_gmail_scan_bg_inner(device_id: str, access_token: str, refresh_token: str, from_number: str = "", provider_hints: list | None = None):
+    """Scan Gmail for household accounts, extract, store as pending records."""
     token_row = {"device_id": device_id, "access_token": access_token, "refresh_token": refresh_token}
     at = _ma_gmail_get_token(token_row)
     if not at:
         # Token refresh failed fatally — auth_error already set in DB by _ma_gmail_get_token
         print(f"[ma gmail scan] aborting — no valid token for device={device_id!r}")
+        _ma_scan_db(device_id, scan_status="error")
         return
     seen_providers = set()   # deduplicate by provider name (case-insensitive)
     seen_accounts  = set()   # secondary dedup by (provider, account_no)
+    seen_msg_ids   = set()   # one email matched by several queries is only read once
+    extract_count  = [0]     # emails sent to the model this scan (capped)
     pending = []
 
     # Each entry: (confirmed_provider_name, query, fallback_type)
@@ -33589,6 +33635,7 @@ def _ma_gmail_scan_bg(device_id: str, access_token: str, refresh_token: str, fro
         is_hint = confirmed_provider is not None
         try:
             time.sleep(1.0)  # pace queries: a burst of ~60 trips Gmail's per-user rate limit (403)
+            _ma_scan_step(device_id, step="Searching your inbox")
             r = None
             for _g in range(3):
                 r = requests.get(
@@ -33607,7 +33654,14 @@ def _ma_gmail_scan_bg(device_id: str, access_token: str, refresh_token: str, fro
             msgs = r.json().get("messages", [])
             print(f"[ma gmail scan] query={query[:70]!r} found={len(msgs)} msgs hint={confirmed_provider!r}")
             hint_found = False
-            for msg in msgs[:15 if is_hint else 10]:
+            for msg in msgs[:20]:
+                if msg["id"] in seen_msg_ids:
+                    continue            # already read via another query
+                if extract_count[0] >= _MA_SCAN_MAX_EXTRACTS:
+                    break
+                seen_msg_ids.add(msg["id"])
+                extract_count[0] += 1
+                _ma_scan_step(device_id, step=f"Reading email {extract_count[0]} of {_MA_SCAN_MAX_EXTRACTS}")
                 d = _ma_gmail_extract_email(at, msg["id"], confirmed_provider=confirmed_provider)
                 if not d:
                     continue
@@ -33648,6 +33702,7 @@ def _ma_gmail_scan_bg(device_id: str, access_token: str, refresh_token: str, fro
                 from search import _MA_DETAIL_TYPES_MAP
                 label = d.get("label") or _MA_DETAIL_TYPES_MAP.get(rec_type, rec_type)
                 pending.append({"type": rec_type, "label": label, "data": data})
+                _ma_scan_step(device_id, found=len(pending))
                 _ma_community_add_provider(provider)  # grow community database
                 if is_hint:
                     hint_found = True
@@ -33730,10 +33785,21 @@ def ma_gmail_status():
                 if row.get("scan_status") == "auth_error":
                     return jsonify({"connected": False, "scan_status": "auth_error"})
                 return jsonify({"connected": False})
+            status = row.get("scan_status", "") or ""
+            progress = None
+            if status == "scanning":
+                with _MA_SCAN_LOCK:
+                    live = _MA_SCANS.get(row.get("device_id"))
+                    progress = dict(live) if live else None
+                if progress is None:
+                    # DB says scanning but no thread here: the scan was lost (restart/deploy)
+                    _ma_scan_db(row.get("device_id"), scan_status="interrupted")
+                    status = "interrupted"
             return jsonify({
                 "connected":   True,
                 "email":       row.get("email", ""),
-                "scan_status": row.get("scan_status", ""),
+                "scan_status": status,
+                "progress":    progress,
                 "pending":     row.get("pending", []),
                 "last_scan":   row.get("last_scan", ""),
             })
@@ -33828,27 +33894,31 @@ def ma_gmail_rescan():
             return jsonify({"error": "not_connected"}), 401
         row = rows[0]
         row_device_id = row["device_id"]
-        lib._sb().table("ma_gmail_tokens").update({"scan_status": "scanning"}) \
-            .eq("device_id", row_device_id).execute()
-        at = _ma_gmail_get_token(row)
-        phone = from_number or row.get("from_number", "")
-        # Merge saved providers from ma_details into hints so all known accounts are re-searched
-        did_for_details = phone or row_device_id
-        hints = _ma_gmail_sync_hints_from_details(did_for_details) or (row.get("provider_hints") or [])
-        _did = row_device_id
-        def _scan_safe():
-            try:
-                _ma_gmail_scan_bg(_did, at, row.get("refresh_token", ""), phone, provider_hints=hints)
-            except Exception as _se:
-                print(f"[ma gmail scan] thread crashed: {_se}")
-                try:
-                    lib._sb().table("ma_gmail_tokens").update({
-                        "scan_status": "done", "pending": []
-                    }).eq("device_id", _did).execute()
-                except Exception:
-                    pass
+        # One scan per account at a time: check and register atomically
+        with _MA_SCAN_LOCK:
+            already = row_device_id in _MA_SCANS
+            if not already:
+                _MA_SCANS[row_device_id] = {"started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "step": "Starting", "found": 0}
+        if already:
+            return jsonify({"ok": True, "already_running": True})
+        try:
+            _ma_scan_db(row_device_id, scan_status="scanning")
+            at = _ma_gmail_get_token(row)
+            phone = from_number or row.get("from_number", "")
+            # Merge saved providers from ma_details into hints so all known accounts are re-searched
+            did_for_details = phone or row_device_id
+            hints = _ma_gmail_sync_hints_from_details(did_for_details) or (row.get("provider_hints") or [])
+        except Exception:
+            with _MA_SCAN_LOCK:
+                _MA_SCANS.pop(row_device_id, None)
+            raise
         import threading
-        threading.Thread(target=_scan_safe, daemon=True).start()
+        threading.Thread(
+            target=_ma_gmail_scan_bg,
+            args=(row_device_id, at, row.get("refresh_token", ""), phone),
+            kwargs={"provider_hints": hints},
+            daemon=True,
+        ).start()
         return jsonify({"ok": True})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
