@@ -33242,6 +33242,10 @@ _MA_GMAIL_QUERIES = [
     ("other",       'from:thameswater.co.uk OR from:thameswater.com OR from:affinitywater.co.uk OR from:southern-water.co.uk OR from:anglianwater.co.uk OR from:yorkshirewater.com OR from:unitedutilities.com OR from:severntrent.com OR from:southwest-water.co.uk OR from:dwrcymru.com OR from:bristolwater.co.uk OR from:portsmouthwater.co.uk newer_than:3y'),
     # Car / motor insurance
     ("car_ins",     'from:admiral.com OR from:directline.com OR from:aviva.com OR from:axa.co.uk OR from:lv.com OR from:hastingsdirect.com OR from:churchill.com OR from:esure.com OR from:saga.co.uk OR from:rac.co.uk OR from:aa.com OR from:confused.com OR from:gocompare.com OR from:comparethemarket.com newer_than:3y'),
+    # Car insurance bought direct or via a comparison site: insurer's own policy/confirmation emails.
+    # Quote emails from comparison sites are still skipped by the extraction prompt.
+    ("car_ins",     'from:swinton.co.uk OR from:swintoninsurance.co.uk OR from:ageas.co.uk OR from:tescobank.com OR from:markerstudy.com newer_than:3y'),
+    ("car_ins",     'subject:"policy documents" OR subject:"your policy" OR subject:"policy confirmation" OR subject:"policy schedule" OR subject:"car insurance" newer_than:3y'),
     # Home insurance
     ("home_ins",    'from:johnlewisfinance.com OR from:hiscox.co.uk OR from:policyexpert.co.uk OR from:homeprotect.co.uk OR from:axa.co.uk newer_than:3y'),
     # Health / dental / pet insurance
