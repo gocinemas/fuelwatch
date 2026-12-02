@@ -144,19 +144,47 @@ def _pick(records, question, from_number=None):
     return picked
 
 
+def _school_records(wa):
+    """School emails Miru has read (last 30 days and the next 60), shaped like receipts so Ask can use them."""
+    import school_service
+    events = school_service._get_events(wa, days_ahead=60, days_back=30)
+    profiles = {}
+    try:
+        for p in (_sb().table("school_profiles").select("id,child_name,school_name").eq("from_number", wa).execute().data or []):
+            profiles[p["id"]] = p
+    except Exception:
+        pass
+    out = []
+    for e in sorted(events, key=lambda e: e.get("event_date") or "", reverse=True)[:30]:
+        prof = profiles.get(e.get("profile_id"), {})
+        action = (e.get("action_needed") or "").strip()
+        bits = [e.get("event_title") or "School message"]
+        if action and not action.lower().startswith("see school email"):
+            bits.append("action: " + action)
+        if e.get("deadline"):
+            bits.append("deadline " + str(e["deadline"])[:10])
+        out.append({"id": e.get("id"), "kind": "school", "shop_date": (e.get("event_date") or "")[:10] or None,
+                    "saved": (e.get("created_at") or "")[:16], "merchant": " ".join(x for x in (
+                        prof.get("child_name") or e.get("child_name") or "", prof.get("school_name") or e.get("school_name") or "") if x) or "School",
+                    "category": "school", "total": None, "text": "; ".join(bits)})
+    return out
+
+
 def _ask_llm(question, recs):
     if not os.environ.get("ANTHROPIC_API_KEY"):
         return None
     lines = [f"[{i}] {r['kind']} | date {r['shop_date'] or '?'} | saved {r['saved']} UTC | {r['merchant']} | "
              f"{r['category'] or '-'} | {'£%.2f' % r['total'] if r['total'] is not None else '-'} | {r['text']}"
              for i, r in enumerate(recs)]
-    system = ("You answer questions about one person's own records: shopping receipts, and clippings (photos, "
+    system = ("You answer questions about one person's own records: shopping receipts, school messages (kind "
+              "'school': events, actions and deadlines from their children's school emails; the date is the event date), and clippings (photos, "
               "links and notes they sent to Miru, e.g. a photo of a drink or a meal, described in words). 'Saved' "
               "is when they sent it, so a clipping saved this evening is something they had or saw this evening. "
               "Read time words generously: 'this week' means the last 7 days, 'recently' the last 30 days, 'last night' or 'this evening' by the saved time. A photo of a drink or a meal means they had it, so say so plainly. "
               f"Today is {date.today().strftime('%A %d %B %Y')}. Use ONLY the records given. Answer in one or two "
               "plain sentences, including the date and the shop or place, and the amount when it helps. If the "
-              "answer isn't there, say \"I can't find that in your receipts or clippings.\" Never guess. Receipt items are often till "
+              "answer isn't there, say \"I can't find that in what you've shared with Miru.\" For school questions like 'anything I need to do', "
+              "list items with an action or a deadline from today on; if there are none, say nothing needs doing and mention the next school event. Never guess. Receipt items are often till "
               "abbreviations (e.g. 'CRNA EXT 4X330', 'PERONI NASTRO'): read them as the product they stand for. "
               "For a list, keep it short and complete. Reply as JSON: "
               '{"answer": "...", "used": [receipt numbers you relied on, most relevant first]}')
@@ -165,7 +193,7 @@ def _ask_llm(question, recs):
         model=MODEL,
         max_tokens=1000,
         system=system,
-        messages=[{"role": "user", "content": "Receipts:\n" + "\n".join(lines) + f"\n\nQuestion: {question}"}],
+        messages=[{"role": "user", "content": "Records:\n" + "\n".join(lines) + f"\n\nQuestion: {question}"}],
         timeout=45,
     )
     content = "".join(b.text for b in response.content if getattr(b, "type", "") == "text").strip()
@@ -297,9 +325,18 @@ def register_factory_ask(app):
         except Exception:
             app.logger.warning("[factory-ask] couldn't load receipts")
             return jsonify({"error": "Couldn't read your receipts right now."}), 503
-        if not recs:
+        if not recs and not _school_records(f"whatsapp:{phone}"):
             return jsonify({"answer": "You haven't saved anything with Miru yet. Send it a receipt or a photo on WhatsApp and ask again.", "sources": []})
         picked = _pick(recs, question, f"whatsapp:{phone}")
+        try:
+            school = _school_records(f"whatsapp:{phone}")
+        except Exception as e:
+            app.logger.warning(f"[factory-ask] school: {e}")
+            school = []
+        if school:
+            q = question.lower()
+            schoolish = re.search(r"school|teacher|trip|club|uniform|homework|term|class|form|pay|parents|assembly|inset|holiday", q)
+            picked = (school + picked[:20]) if schoolish else (picked + school[:10])
         res = None
         for recs_try in (picked, picked[:12]):
             try:
