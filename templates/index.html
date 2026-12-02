@@ -12688,28 +12688,46 @@ function _hcAdd() {
   document.addEventListener("DOMContentLoaded", _myAreaRefreshTile);
 
   // ── Life Admin ───────────────────────────────────────────────────────────────
+  let _laActiveTab = "bills";
+  function _laTab(name) {
+    _laActiveTab = name === "other" ? "other" : "bills";
+    const panes = { bills: "la-pane-bills", other: "la-pane-other" };
+    Object.keys(panes).forEach(k => {
+      const pane = document.getElementById(panes[k]);
+      if (pane) pane.style.display = k === _laActiveTab ? "" : "none";
+      const btn = document.getElementById("la-tab-btn-" + k);
+      if (btn) {
+        const on = k === _laActiveTab;
+        btn.style.background = on ? "#1f293e" : "transparent";
+        btn.style.color      = on ? "#fff" : "var(--muted)";
+      }
+    });
+  }
+
   async function _loadLifeAdmin() {
     // Ensure details are loaded
     if (!_maDetailsCache) await _maDetailsFetch();
     const records = _maDetailsCache || [];
 
+    // Tab 1 "Bills": recurring bills. Tab 2 "Insurance & other": insurance, energy, other.
     const groups = {
       motoring:  records.filter(r => r.type === "car_ins"),
-      home:      records.filter(r => ["energy","broadband","council_tax","home_ins","other"].includes(r.type)),
-      mobile:    records.filter(r => r.type === "mobile"),
-      insurance: records.filter(r => ["health","life_ins"].includes(r.type)),
+      bills:     records.filter(r => ["council_tax","broadband","mobile"].includes(r.type)),
+      insurance: records.filter(r => ["home_ins","health","life_ins"].includes(r.type)),
+      energy:    records.filter(r => ["energy","other"].includes(r.type)),
     };
 
     const set  = (id, html) => { const el = document.getElementById(id); if (el) el.innerHTML = html; };
     const show = (id, v)    => { const el = document.getElementById(id); if (el) el.style.display = v ? "" : "none"; };
 
     set("la-cards-motoring",  groups.motoring.map(_maRenderCard).join(""));
-    set("la-cards-home",      groups.home.map(_maRenderCard).join(""));
-    set("la-cards-mobile",    groups.mobile.map(_maRenderCard).join(""));
+    set("la-cards-bills",     groups.bills.map(_maRenderCard).join(""));
     set("la-cards-insurance", groups.insurance.map(_maRenderCard).join(""));
-    show("la-section-home",      groups.home.length > 0);
-    show("la-section-mobile",    groups.mobile.length > 0);
+    set("la-cards-energy",    groups.energy.map(_maRenderCard).join(""));
+    show("la-section-bills",     groups.bills.length > 0);
     show("la-section-insurance", groups.insurance.length > 0);
+    show("la-section-energy",    groups.energy.length > 0);
+    _laTab(_laActiveTab || "bills");
 
     // Vehicles — _maRenderVehicles writes to both myarea-vehicles-list and la-vehicles-list directly
     if (typeof _maLoadVehicles === "function") await _maLoadVehicles();
@@ -17972,30 +17990,38 @@ _bkBadge();
     </div>
   </div>
 
-  <!-- Motoring -->
-  <div style="margin-bottom:18px">
-    <div style="font-size:13px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">🚗 Motoring</div>
-    <div id="la-vehicles-list"></div>
-    <button onclick="_maAddVehicle()" style="width:100%;margin-top:4px;padding:10px;border-radius:12px;border:1.5px dashed var(--border);background:transparent;font-size:13px;font-weight:600;color:var(--muted);cursor:pointer">+ Add vehicle by registration</button>
-    <div id="la-cards-motoring"></div>
+  <!-- Tabs -->
+  <div style="display:flex;gap:6px;margin-bottom:16px;background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:4px">
+    <button id="la-tab-btn-bills" onclick="_laTab('bills')" style="flex:1;padding:9px;border:none;border-radius:10px;font-size:13px;font-weight:700;cursor:pointer">🧾 Bills</button>
+    <button id="la-tab-btn-other" onclick="_laTab('other')" style="flex:1;padding:9px;border:none;border-radius:10px;font-size:13px;font-weight:700;cursor:pointer">🛡️ Insurance &amp; other</button>
   </div>
 
-  <!-- Home & Bills -->
-  <div id="la-section-home" style="display:none;margin-bottom:18px">
-    <div style="font-size:13px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">🏠 Home &amp; Bills</div>
-    <div id="la-cards-home"></div>
+  <!-- Tab: Bills (council tax, broadband, mobile) -->
+  <div id="la-pane-bills">
+    <div id="la-section-bills" style="display:none;margin-bottom:18px">
+      <div style="font-size:13px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">🧾 Bills</div>
+      <div id="la-cards-bills"></div>
+    </div>
   </div>
 
-  <!-- Mobile -->
-  <div id="la-section-mobile" style="display:none;margin-bottom:18px">
-    <div style="font-size:13px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">📱 Mobile</div>
-    <div id="la-cards-mobile"></div>
-  </div>
+  <!-- Tab: Insurance & other (car/home/health/life insurance, electricity, gas, other) -->
+  <div id="la-pane-other" style="display:none">
+    <div style="margin-bottom:18px">
+      <div style="font-size:13px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">🚗 Motoring</div>
+      <div id="la-vehicles-list"></div>
+      <button onclick="_maAddVehicle()" style="width:100%;margin-top:4px;padding:10px;border-radius:12px;border:1.5px dashed var(--border);background:transparent;font-size:13px;font-weight:600;color:var(--muted);cursor:pointer">+ Add vehicle by registration</button>
+      <div id="la-cards-motoring"></div>
+    </div>
 
-  <!-- Insurance & Health -->
-  <div id="la-section-insurance" style="display:none;margin-bottom:18px">
-    <div style="font-size:13px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">🛡️ Insurance &amp; Health</div>
-    <div id="la-cards-insurance"></div>
+    <div id="la-section-insurance" style="display:none;margin-bottom:18px">
+      <div style="font-size:13px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">🛡️ Insurance &amp; Health</div>
+      <div id="la-cards-insurance"></div>
+    </div>
+
+    <div id="la-section-energy" style="display:none;margin-bottom:18px">
+      <div style="font-size:13px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">⚡ Electricity, gas &amp; other</div>
+      <div id="la-cards-energy"></div>
+    </div>
   </div>
 
   <!-- Actions -->
