@@ -45219,12 +45219,6 @@ from factory_deep import register_factory_deep
 register_factory_deep(app)
 
 # Pages served before the app.run() block below (routes after it never register under `python sms_service.py`).
-@app.route("/tools/fuel-price-race", methods=["GET"])
-def fuel_price_race_page():
-    """Animated bar race of national and postcode fuel prices (built by scripts/build_fuel_price_race.py)."""
-    return render_template("fuel_price_race.html")
-
-
 @app.route("/add-receipt", methods=["GET"])
 def add_receipt_page():
     """Serve manual receipt entry form."""
