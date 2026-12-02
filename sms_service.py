@@ -33327,6 +33327,28 @@ Type rules:
 IMPORTANT: Extract every field you can find. For council tax specifically, always try to extract: band, annual amount, monthly instalment (price), financial year, and account reference."""
 
 
+_GROQ_EXTRACT_GAP_S = 12.0          # model's per-minute input-token cap is ~7k; space the extraction calls
+_groq_gate_lock = _threading_early.Lock()
+_groq_gate_last = [0.0]
+
+
+def _ma_groq_post_with_retry(*args, **kwargs):
+    """POST to Groq with pacing and retry on 429 (rate limit), so Gmail extraction isn't silently dropped."""
+    r = None
+    for attempt in range(4):
+        with _groq_gate_lock:
+            wait = _GROQ_EXTRACT_GAP_S - (time.time() - _groq_gate_last[0])
+            if wait > 0:
+                time.sleep(wait)
+            _groq_gate_last[0] = time.time()
+        r = requests.post(*args, **kwargs)
+        if r.status_code != 429:
+            return r
+        print(f"[ma groq] 429 rate limit, retry {attempt + 1}/3")
+        time.sleep(10 * (attempt + 1))
+    return r
+
+
 def _ma_gmail_extract_email(access_token: str, msg_id: str, confirmed_provider: str | None = None) -> dict | None:
     """Fetch one Gmail message and extract account details via Groq."""
     try:
@@ -33395,7 +33417,7 @@ def _ma_gmail_extract_email(access_token: str, msg_id: str, confirmed_provider: 
         print(f"[ma gmail extract] subject={subject!r} from={sender!r} body_len={len(body)} hint={confirmed_provider!r}")
         hint_note = f"\n\nNOTE: The user has confirmed they have an account with '{confirmed_provider}'. If this email is from or about '{confirmed_provider}', extract it even if it looks like a welcome or policy document. Still skip purely promotional/marketing emails that don't relate to an existing account." if confirmed_provider else ""
         prompt = f"Subject: {subject}\nFrom: {sender}\n\n{body[:2000]}{hint_note}"
-        r2 = requests.post(
+        r2 = _ma_groq_post_with_retry(
             "https://api.groq.com/openai/v1/chat/completions",
             headers={"Authorization": f"Bearer {groq_key}", "Content-Type": "application/json"},
             json={
@@ -33562,12 +33584,19 @@ def _ma_gmail_scan_bg(device_id: str, access_token: str, refresh_token: str, fro
     for confirmed_provider, query, fallback_type in all_queries:
         is_hint = confirmed_provider is not None
         try:
-            r = requests.get(
-                "https://gmail.googleapis.com/gmail/v1/users/me/messages",
-                params={"q": query, "maxResults": 25 if is_hint else 20},
-                headers={"Authorization": f"Bearer {at}"},
-                timeout=10,
-            )
+            time.sleep(1.0)  # pace queries: a burst of ~60 trips Gmail's per-user rate limit (403)
+            r = None
+            for _g in range(3):
+                r = requests.get(
+                    "https://gmail.googleapis.com/gmail/v1/users/me/messages",
+                    params={"q": query, "maxResults": 25 if is_hint else 20},
+                    headers={"Authorization": f"Bearer {at}"},
+                    timeout=10,
+                )
+                if r.status_code not in (403, 429):
+                    break
+                print(f"[ma gmail scan] {r.status_code} body={r.text[:200]!r} retry {_g + 1}/3")
+                time.sleep(3 * (2 ** _g))
             if r.status_code != 200:
                 print(f"[ma gmail scan] query failed {r.status_code}: {query[:60]}")
                 continue
