@@ -9269,15 +9269,9 @@ function _hcAdd() {
     if (laScanning) laScanning.style.display = state === "scanning"  ? "flex" : "none";
     if (laDone)     laDone.style.display     = (state === "done" || state === "pending") ? "flex" : "none";
 
-    // Safety: hide scanning after 10s (in case scan gets stuck)
-    if (state === "scanning" && laScanning) {
-      setTimeout(() => {
-        if (laScanning && laScanning.style.display !== "none") {
-          laScanning.style.display = "none";
-          if (laDone) laDone.style.display = "flex";
-        }
-      }, 10000);
-    }
+    // No timers here: the status poll (_maGmailCheckStatus) is the only thing that changes state.
+    const laReviewBtn = document.getElementById("la-gmail-review-btn");
+    if (laReviewBtn && state !== "pending") laReviewBtn.style.display = "none";
 
     if (state === "done" && data?.email) {
       const lbl = document.getElementById("ma-gmail-email-label");
@@ -9354,7 +9348,6 @@ function _hcAdd() {
       if (sub) sub.textContent = hasPhone
         ? "Running in background — we'll WhatsApp you when done"
         : "Running in background — check back in a moment";
-      _maGmailSetState("scanning");
     }, 8000);
   }
 
@@ -9472,20 +9465,79 @@ function _hcAdd() {
     } catch {}
   }
 
-  let _maGmailScanStartTime = null;
-  const _MA_GMAIL_SCAN_TIMEOUT_MS = 120000; // 2 minutes max
+  // One poll loop at a time. The server reports the real state; the page only displays it.
+  let _maGmailPollTimer = null;
+  function _maGmailStopPoll() {
+    if (_maGmailPollTimer) { clearTimeout(_maGmailPollTimer); _maGmailPollTimer = null; }
+  }
+  function _maGmailSchedulePoll(ms) {
+    _maGmailStopPoll();
+    _maGmailPollTimer = setTimeout(_maGmailCheckStatus, ms);
+  }
+
+  function _maGmailAgo(iso) {
+    const t = Date.parse(iso || "");
+    if (isNaN(t)) return "";
+    const mins = Math.round((Date.now() - t) / 60000);
+    if (mins < 1) return "just now";
+    if (mins < 60) return `${mins} min ago`;
+    const hrs = Math.round(mins / 60);
+    if (hrs < 48) return `${hrs} h ago`;
+    return new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  }
+
+  function _maGmailWarn(msg) {
+    const el = document.getElementById("la-gmail-warn");
+    if (!el) return;
+    el.textContent = msg || "";
+    el.style.display = msg ? "" : "none";
+  }
+
+  function _maGmailProgress(p) {
+    const el = document.getElementById("la-gmail-progress");
+    if (!el) return;
+    const parts = [];
+    if (p && p.step) parts.push(p.step);
+    if (p && p.found) parts.push(`${p.found} found so far`);
+    if (p && p.started) parts.push(`started ${_maGmailAgo(p.started)}`);
+    parts.push("this can take up to 15 minutes");
+    el.textContent = parts.join(" · ");
+  }
+
+  function _maGmailLastScan(d) {
+    const el = document.getElementById("la-gmail-lastscan");
+    if (!el) return;
+    const ago = _maGmailAgo(d.last_scan);
+    const n = (d.pending || []).length;
+    el.textContent = ago
+      ? `Last scan ${ago}${n ? ` · ${n} to review` : " · nothing new to review"}`
+      : "";
+    el.style.display = ago ? "" : "none";
+  }
 
   async function _maGmailRescan() {
+    _maGmailStopPoll();
+    _maGmailWarn("");
     _maGmailSetState("scanning");
-    _maGmailScanOverlay(true);
-    _maGmailScanStartTime = Date.now();
+    _maGmailProgress({ step: "Starting" });
     try {
       const params = new URLSearchParams({ device_id: _maDeviceId() });
       const phone = _miruPhone();
       if (phone) params.set("from_number", phone);
-      await fetch(`/api/myarea/gmail/rescan?${params.toString()}`, { method: "POST" });
-      setTimeout(_maGmailCheckStatus, 3000);
-    } catch {}
+      const r = await fetch(`/api/myarea/gmail/rescan?${params.toString()}`, { method: "POST" });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        _maGmailSetState(d.error === "not_connected" ? "connect" : "done");
+        _maGmailWarn(d.error === "not_connected"
+          ? "Gmail is not connected any more. Connect it again."
+          : "Could not start the scan. Tap Rescan to try again.");
+        return;
+      }
+      _maGmailSchedulePoll(2000);
+    } catch {
+      _maGmailSetState("done");
+      _maGmailWarn("Network problem. Check your connection and tap Rescan again.");
+    }
   }
 
   function _maGmailInit() {
@@ -9505,61 +9557,52 @@ function _hcAdd() {
   }
 
   async function _maGmailCheckStatus() {
+    _maGmailStopPoll();
     const did   = _maDeviceId();
     const phone = _miruPhone();
+    let d;
     try {
       const sp = new URLSearchParams({ device_id: did });
       if (phone) sp.set("from_number", phone);
       const r = await fetch(`/api/myarea/gmail/status?${sp.toString()}`);
-      const d = await r.json();
-      if (!d.connected) {
-        _maGmailScanOverlay(false);
-        _maGmailSetState("connect");
-        if (d.scan_status === "auth_error") {
-          const card = document.getElementById("ma-gmail-card");
-          if (card && !card.querySelector(".gmail-reauth-warn")) {
-            const warn = document.createElement("div");
-            warn.className = "gmail-reauth-warn";
-            warn.style.cssText = "font-size:11px;color:#b45309;background:var(--surface)beb;border:1px solid var(--warning-border);border-radius:12px;padding:7px 10px;margin-top:8px";
-            warn.textContent = "⚠️ Gmail access expired — please reconnect to scan again.";
-            card.appendChild(warn);
-          }
-        }
-        return;
-      }
-      if (d.scan_status === "scanning") {
-        // Timeout check: if scanning for > 2 minutes, stop polling and show error
-        const elapsed = Date.now() - (_maGmailScanStartTime || Date.now());
-        if (elapsed > _MA_GMAIL_SCAN_TIMEOUT_MS) {
-          _maGmailScanOverlay(false);
-          const card = document.getElementById("ma-gmail-card");
-          if (card && !card.querySelector(".gmail-scan-timeout-warn")) {
-            const warn = document.createElement("div");
-            warn.className = "gmail-scan-timeout-warn";
-            warn.style.cssText = "font-size:11px;color:#b45309;background:var(--surface)beb;border:1px solid var(--warning-border);border-radius:12px;padding:7px 10px;margin-top:8px";
-            warn.textContent = "⏱️ Gmail scan is taking too long. It's still running in the background — check back in a moment.";
-            card.appendChild(warn);
-          }
-          _maGmailSetState("done");
-          return;
-        }
-        _maGmailSetState("scanning");
-        setTimeout(_maGmailCheckStatus, 3000);
-        return;
-      }
-      if (d.scan_status === "done") {
-        _maGmailScanOverlay(false);
-        const pending = d.pending || [];
-        if (pending.length) {
-          _maGmailSetState("pending", d);
-        } else {
-          _maGmailSetState("done", d);
-        }
-        return;
-      }
-      // Unknown status — keep polling briefly in case scan just started
-      if (d.scan_status) setTimeout(_maGmailCheckStatus, 3000);
-    } catch { _maGmailScanOverlay(false); }
+      d = await r.json();
+    } catch {
+      // Network blip: keep what is on screen and try again shortly
+      _maGmailSchedulePoll(5000);
+      return;
+    }
+
+    if (!d.connected) {
+      _maGmailScanOverlay(false);
+      _maGmailSetState("connect");
+      _maGmailWarn(d.scan_status === "auth_error"
+        ? "⚠️ Gmail access has expired. Connect Gmail again to scan."
+        : "");
+      return;
+    }
+
+    if (d.scan_status === "scanning") {
+      _maGmailSetState("scanning");
+      _maGmailProgress(d.progress);
+      _maGmailWarn("");
+      _maGmailSchedulePoll(4000);
+      return;
+    }
+
+    // Finished, or stopped in a known way. Nothing is polled after this.
+    _maGmailScanOverlay(false);
+    const pending = d.pending || [];
+    _maGmailSetState(pending.length ? "pending" : "done", d);
+    _maGmailLastScan(d);
+    if (d.scan_status === "interrupted") {
+      _maGmailWarn("The last scan was stopped because the app restarted. Tap Rescan to run it again.");
+    } else if (d.scan_status === "error") {
+      _maGmailWarn("The last scan hit a problem. Tap Rescan to try again. If it keeps failing, connect Gmail again.");
+    } else if (d.scan_status === "auth_error") {
+      _maGmailWarn("⚠️ Gmail access has expired. Connect Gmail again to scan.");
+    } else {
+      _maGmailWarn("");
+    }
   }
 
   // ── PDF bill upload ──────────────────────────────────────────────────────────
@@ -17974,6 +18017,7 @@ _bkBadge();
       <div>
         <div style="font-size:13px;font-weight:700;color:var(--text)">Scanning your inbox…</div>
         <div style="font-size:11px;color:var(--muted);margin-top:2px">Running in background — carry on, we'll update this when done</div>
+        <div id="la-gmail-progress" style="font-size:11px;color:var(--muted);margin-top:4px"></div>
       </div>
     </div>
     <!-- Done / pending state -->
@@ -17988,6 +18032,8 @@ _bkBadge();
         <button onclick="_maGmailDisconnect()" style="font-size:12px;color:#9ca3af;background:none;border:1.5px solid #d1d5db;border-radius:12px;padding:6px 10px;cursor:pointer">Disconnect</button>
       </div>
     </div>
+    <div id="la-gmail-lastscan" style="display:none;font-size:11px;color:var(--muted);margin-top:6px"></div>
+    <div id="la-gmail-warn" style="display:none;font-size:12px;color:#b45309;background:var(--surface);border:1px solid var(--warning-border);border-radius:12px;padding:8px 10px;margin-top:8px"></div>
   </div>
 
   <!-- Tabs -->
