@@ -23,7 +23,9 @@ POSTCODE = re.compile(r"\b([A-Z]{1,2}\d[A-Z\d]?)\s*(\d[A-Z]{2})\b", re.I)
 
 # What a visitor of this kind of business looks for, and how to spot it on the page
 KIND_NEEDS = [
-    (r"bakery|cake|cafe|coffee|dessert|ice_cream|sandwich", "Menu or what you sell, with prices", r"\bmenu\b|£\s?\d", "Order or pre-order link", r"\border|pre-?order|click\s*(&|and)\s*collect|cake"),
+    # Tutors and teachers: subjects and exam boards matter more than a phone number; most teach online
+    (r"tutor|tuition|lesson|teacher|coach|academy|school", "Subjects and exam boards you teach", r"\bsubjects?\b|GCSE|A.?level|IAL|Edexcel|AQA|OCR|Pearson|\bIB\b|exam board|maths|biology|physics|chemistry", "A way to enquire or book a lesson", r"\bbook|enquir|enrol|sign ?up|whatsapp|contact|free (trial|lesson)|trial lesson"),
+    (r"bakery|cake|cafe|coffee|dessert|ice_cream|sandwich","Menu or what you sell, with prices", r"\bmenu\b|£\s?\d", "Order or pre-order link", r"\border|pre-?order|click\s*(&|and)\s*collect|cake"),
     (r"restaurant|takeaway|meal_|pizza|fish|chip|kebab|curry|burger|food", "Menu with prices", r"\bmenu\b|£\s?\d", "Allergen information", r"allergen|gluten|nut"),
     (r"hair|barber|beauty|nail|salon|spa|lash|brow|massage", "Price list", r"price|£\s?\d", "Online booking", r"\bbook|appointment|fresha|booksy|treatwell|setmore"),
     (r"plumb|electric|roof|contractor|builder|locksmith|painter|decorat|heating|clean|garage|mechanic|car_repair", "Areas you cover", r"\bareas?\b|cover|serving", "Quote request", r"quote|estimate|enquir"),
@@ -77,13 +79,15 @@ def build_report(url, kind="", address="", phone="", business=""):
     ph = _digits(phone)
     ph_on = bool(ph) and ph[-9:] in re.sub(r"\D", "", text)
     tel = "tel:" in hl
+    # Businesses that mostly teach or work online (tutors, coaches) don't need a tap-to-call link
+    online_only = bool(re.search(r"tutor|tuition|online|lesson|coach|teacher", f"{kind} {business}", re.I))
     basics = [
         item(pc_on, "Address on the site", "Your postcode appears on the site." if pc_on else "We couldn't find your postcode on the home or contact page.",
              "Put your full address, with postcode, on the home or contact page so people and maps agree on where you are.", 2) if pc else None,
         item(ph_on, "Phone number matches Google", "The number on Google is on your site too." if ph_on else "The number on your Google listing isn't on the site, or it's different.",
              "Use the same phone number on your site as on Google. Mismatches confuse customers and search engines.", 2) if ph else None,
-        item(tel, "Tap to call on phones", "Your number is a tap-to-call link." if tel else "The phone number isn't tappable on a mobile.",
-             "Make your phone number a tap-to-call link, so mobile visitors can ring in one tap."),
+        (item(tel, "Tap to call on phones", "Your number is a tap-to-call link." if tel else "The phone number isn't tappable on a mobile.",
+             "Make your phone number a tap-to-call link, so mobile visitors can ring in one tap.") if (tel or not online_only) else None),
         item(bool(DAYS.search(text)) and re.search(r"open|hours|\d{1,2}(:\d\d)?\s?(am|pm)", low), "Opening hours on the site",
              "Your opening hours are on the site." if DAYS.search(text) else "We couldn't see opening hours.",
              "Show your opening hours on the site, matching Google, so people don't have to look elsewhere."),
