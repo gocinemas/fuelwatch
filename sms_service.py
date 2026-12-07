@@ -21541,6 +21541,8 @@ def api_home_ask():
             "'Saved places' = user's favorite shops, pubs, cafes they've saved. "
             "When asked 'what did I save', use Saves library ONLY. "
             "When asked 'did I buy X', check Receipt items — answer yes/no with shop and date. "
+            "If the answer is no, say only what was checked, e.g. 'Not in your saved receipts from the last two weeks.' "
+            "Never say 'only', 'all' or 'every' unless Context lists every record, and never add details the user didn't ask for. "
             "When asked about spending at a specific shop (H&M, Pret, M&S, etc), reference the Personal summary above if available. "
             "When user asks 'where did I have X' and it's not in saved places, say: "
             "'I didn't find that in your saved places, but here are some nearby recommendations:' then list options. "
