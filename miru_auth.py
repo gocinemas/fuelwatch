@@ -188,6 +188,44 @@ def register_auth(app):
     from miru_join import register_join
     register_join(app)
 
+    # Words that usually mean a school email wants something from a parent
+    _SCHOOL_ACTION_WORDS = (
+        "due", "deadline", "closing", "return by", "submit", "payment", "pay ", "£",
+        "permission", "consent", "sign", "form", "bring", "rsvp", "reply", "book",
+        "closed", "inset", "urgent", "required", "trip", "uniform", "kit",
+    )
+
+    def _school_importance(e, today):
+        """(important, reason): does this school message need the parent this week?
+
+        A message matters when it has an action word AND its date (deadline or
+        event date) falls in the next 7 days, or it has a deadline in the next
+        7 days, or it was received in the last 7 days and asks for something.
+        Rule-based on purpose: no API cost, and easy to explain to a parent.
+        """
+        from datetime import date as _date
+        text = f"{e.get('event_title') or ''} {e.get('description') or ''}".lower()
+        has_word = any(w in text for w in _SCHOOL_ACTION_WORDS)
+
+        def _d(v):
+            try:
+                return _date.fromisoformat(str(v or "")[:10])
+            except ValueError:
+                return None
+
+        deadline = _d(e.get("deadline"))
+        event = _d(e.get("event_date"))
+        received = _d((e.get("created_at") or "")[:10])
+        week = timedelta(days=7)
+
+        if deadline and today <= deadline <= today + week:
+            return True, "Due this week"
+        if has_word and event and today <= event <= today + week:
+            return True, "On this week and needs you"
+        if has_word and received and today - week <= received <= today:
+            return True, "Asks you to do something"
+        return False, ""
+
     @app.route("/api/factory/me/messages", methods=["GET"])
     def factory_me_messages():
         phone = session_phone()
@@ -213,9 +251,11 @@ def register_auth(app):
         def _action(a):
             a = (a or "").strip()
             return "" if a.lower().startswith("see school email") else a
+        today = datetime.now(timezone.utc).date()
         out = []
         for e in items:
             prof = profiles.get(e.get("profile_id"), {})
+            important, reason = _school_importance(e, today)
             out.append({
                 "title": e.get("event_title"),
                 "date": e.get("event_date") or (e.get("created_at") or "")[:10],
@@ -223,8 +263,12 @@ def register_auth(app):
                 "school": prof.get("school_name") or e.get("school_name") or "",
                 "action": _action(e.get("action_needed")),
                 "deadline": e.get("deadline") or "",
+                "important": important,
+                "reason": reason,
             })
-        return jsonify({"messages": out})
+        # Things that matter this week first, then by date
+        out.sort(key=lambda m: not m["important"])  # stable: keeps date order within each group
+        return jsonify({"messages": out, "important_count": sum(1 for m in out if m["important"])})
 
     @app.route("/api/auth/request-code", methods=["POST"])
     def auth_request_code():
