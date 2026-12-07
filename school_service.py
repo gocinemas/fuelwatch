@@ -765,12 +765,25 @@ def _groq_batch_parse_events(batch_items: list[tuple]) -> list[list[dict]]:
     if not batch_items:
         return []
 
-    print(f"[school] Regex parse: {len(batch_items)} emails (instant)")
+    # Use the AI parser when a Groq key is set: it reads each email for real
+    # actions and deadlines. The regex parser only records a placeholder, so it
+    # can't tell a parent what to do. Regex stays as the no-key fallback.
+    use_ai = bool(os.environ.get("GROQ_API_KEY"))
+    print(f"[school] Parsing {len(batch_items)} emails ({'AI' if use_ai else 'regex'})")
 
     all_results = []
     for msg_id, subject, body, sent_date, matched_profile in batch_items:
         try:
-            events = _regex_parse_email_events(subject, body)
+            if use_ai:
+                prof = matched_profile or {}
+                events = _groq_parse_events(
+                    subject, body,
+                    prof.get("school_name", "") or "",
+                    prof.get("year_group", "") or "",
+                    sent_date or "",
+                )
+            else:
+                events = _regex_parse_email_events(subject, body)
             all_results.append(events)
             if events:
                 print(f"[school] {msg_id}: parsed {len(events)} events from '{subject[:60]}'")
