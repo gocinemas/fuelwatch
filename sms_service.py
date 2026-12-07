@@ -20072,6 +20072,25 @@ def api_active_trip_dismiss():
 
 
 
+def _v2_school_comms_10d(from_number: str):
+    """(messages, open_actions) from school events received in the last 10 days.
+
+    Returns (None, None) when the user has no active school profile, so no
+    school line is shown. A profile with no recent events returns (0, 0).
+    """
+    from datetime import datetime as _sdt, timedelta as _std, timezone as _stz
+    _plain = from_number.replace("whatsapp:", "").strip()
+    profiles = lib._sb().table("school_profiles").select("id") \
+        .in_("from_number", [_plain, f"whatsapp:{_plain}"]).eq("active", True).execute().data or []
+    if not profiles:
+        return None, None
+    pids = [p["id"] for p in profiles]
+    since = (_sdt.now(_stz.utc) - _std(days=10)).isoformat()
+    rows = lib._sb().table("school_events").select("action_needed,created_at") \
+        .in_("profile_id", pids).gte("created_at", since).execute().data or []
+    return len(rows), sum(1 for r in rows if r.get("action_needed"))
+
+
 @app.route("/api/home/brief/narrative", methods=["POST", "OPTIONS"])
 def api_home_brief_narrative():
     """Re-generate the brief narrative for a given mode (wfh / office) + facts list.
@@ -20132,6 +20151,19 @@ def api_home_brief_narrative():
                     app.logger.warning(f"[brief/narrative] ✗ BLOCKED inference: {fact[:60]}")
 
         facts = validated_facts
+
+        # Plain factual lines (school quiet, spend, fuel, weather) built on the
+        # server. Added after the inference filter above, so they are never
+        # dropped by it. Each line is optional and a failure just skips them.
+        try:
+            from brief_facts import build_brief_facts
+            _bf_ctx = {"spend": body.get("spend") or {}}
+            _bf_from = _v2_resolve((body.get("token") or "").strip())
+            if _bf_from:
+                _bf_ctx["school_msgs_10d"], _bf_ctx["school_open_actions"] = _v2_school_comms_10d(_bf_from)
+            facts = build_brief_facts(_bf_ctx) + facts
+        except Exception as _bf_err:
+            app.logger.warning(f"[brief/narrative] brief facts skipped: {_bf_err}")
         app.logger.info(f"[brief/narrative] Facts after validation: {len(facts)} (was {len(body.get('facts', []))})")
 
         # Long-weekend / bank-holiday context — cheap, cached lookup (shared
