@@ -561,7 +561,8 @@
       </div>
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,.4)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
     </a>
-    <style>@keyframes live-blink{0%,100%{opacity:1;box-shadow:0 0 0 3px rgba(239,68,68,.25)}50%{opacity:.6;box-shadow:0 0 0 6px rgba(239,68,68,.1)}}</style>
+    <style>#iss-map .leaflet-tile-pane,#uk-hubs-map .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9)}#iss-map .leaflet-control-attribution,#uk-hubs-map .leaflet-control-attribution{font-size:9px;background:rgba(0,0,0,.5);color:#999}
+    @keyframes live-blink{0%,100%{opacity:1;box-shadow:0 0 0 3px rgba(239,68,68,.25)}50%{opacity:.6;box-shadow:0 0 0 6px rgba(239,68,68,.1)}}</style>
 
     <!-- Page header -->
     <div class="page-header" style="margin-bottom:20px;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap">
@@ -1122,8 +1123,8 @@ var _issPathLine = null;
 
 function _initISSMap(lat, lon) {
   if (_issMap) return;
-  _issMap = L.map('iss-map', {zoomControl:false, attributionControl:false, dragging:false, scrollWheelZoom:false});
-  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {maxZoom:5}).addTo(_issMap);
+  _issMap = L.map('iss-map', {zoomControl:false, attributionControl:true, dragging:false, scrollWheelZoom:false});
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:5, attribution:'&copy; OpenStreetMap'}).addTo(_issMap);
   _issMap.setView([lat, lon], 2);
   var icon = L.divIcon({html:'<div style="font-size:20px;line-height:1">🛸</div>', iconSize:[26,26], iconAnchor:[13,13], className:''});
   _issMarker = L.marker([lat, lon], {icon:icon}).addTo(_issMap);
@@ -1399,8 +1400,8 @@ var _hubsMap = null;
 
 function _initHubsMap() {
   if (_hubsMap) return;
-  _hubsMap = L.map('uk-hubs-map', {zoomControl:true, attributionControl:false, scrollWheelZoom:false});
-  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {maxZoom:13}).addTo(_hubsMap);
+  _hubsMap = L.map('uk-hubs-map', {zoomControl:true, attributionControl:true, scrollWheelZoom:false});
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:13, attribution:'&copy; OpenStreetMap'}).addTo(_hubsMap);
   _hubsMap.setView([54.8, -3.5], 5);
   _UK_HUBS.forEach(function(h) {
     var colour = _HUB_COLOURS[h.type] || '#818cf8';
