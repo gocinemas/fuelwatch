@@ -561,7 +561,8 @@
       </div>
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,.4)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
     </a>
-    <style>#iss-map .leaflet-tile-pane,#uk-hubs-map .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9)}#iss-map .leaflet-control-attribution,#uk-hubs-map .leaflet-control-attribution{font-size:9px;background:rgba(0,0,0,.5);color:#999}
+    <style>#uk-hubs-map{height:440px !important}@media (max-width:640px){#uk-hubs-map{height:340px !important}}.hub-label{background:rgba(0,0,0,.65);border:none;color:#e5e7eb;font-size:10px;font-weight:700;box-shadow:none;padding:1px 5px;border-radius:4px}.hub-label::before{display:none}
+    #iss-map .leaflet-tile-pane,#uk-hubs-map .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9)}#iss-map .leaflet-control-attribution,#uk-hubs-map .leaflet-control-attribution{font-size:9px;background:rgba(0,0,0,.5);color:#999}
     @keyframes live-blink{0%,100%{opacity:1;box-shadow:0 0 0 3px rgba(239,68,68,.25)}50%{opacity:.6;box-shadow:0 0 0 6px rgba(239,68,68,.1)}}</style>
 
     <!-- Page header -->
@@ -570,7 +571,7 @@
         <div class="page-title" style="font-size:20px;letter-spacing:-.5px;margin-bottom:3px">Your window into space</div>
         <div class="page-subtitle" style="font-size:12px;color:var(--muted)">Live dashboard for curious people — ISS · launches · UK industry · Space 101</div>
       </div>
-      <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
+      <div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px;max-width:100%">
         <span style="font-size:11px;color:var(--muted);white-space:nowrap">Stay in the loop</span>
         <span id="digest-form" style="display:contents">
         <input id="digest-email" type="email" placeholder="your@email.com"
@@ -992,7 +993,7 @@
 <!-- ── Mobile tab bar ───────────────────────────────────────────────────────── -->
 <nav class="mobile-tab-bar" id="mobile-tab-bar">
   <button class="mobile-tab-btn active" data-tab="now"         onclick="_showTab('now')"><span class="tab-icon">🔴</span>Now</button>
-  <button class="mobile-tab-btn"        data-tab="uk-industry" onclick="_showTab('uk-industry')"><span class="tab-icon">🇬🇧</span>UK</button>
+  <button class="mobile-tab-btn"        data-tab="uk-industry" onclick="_showTab('uk-industry')"><span class="tab-icon">🇬🇧</span>Industry</button>
   <button class="mobile-tab-btn"        data-tab="budgets"     onclick="_showTab('budgets')"><span class="tab-icon">💰</span>Budgets</button>
   <button class="mobile-tab-btn"        data-tab="careers"     onclick="_showTab('careers')"><span class="tab-icon">🎓</span>Careers</button>
   <button class="mobile-tab-btn"        data-tab="universe"    onclick="_showTab('universe')"><span class="tab-icon">🔭</span>Universe</button>
@@ -1404,14 +1405,18 @@ function _initHubsMap() {
   if (_hubsMap) return;
   _hubsMap = L.map('uk-hubs-map', {zoomControl:true, attributionControl:true, scrollWheelZoom:false});
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:13, attribution:'&copy; OpenStreetMap'}).addTo(_hubsMap);
-  _hubsMap.setView([54.8, -3.5], 5);
+  _hubsMap.fitBounds([[49.8,-8.7],[60.9,1.8]], {padding:[10,10]});
   _UK_HUBS.forEach(function(h) {
     var colour = _HUB_COLOURS[h.type] || '#818cf8';
     var icon = L.divIcon({
       html:'<div style="width:14px;height:14px;border-radius:50%;background:'+colour+';border:2px solid rgba(255,255,255,.4);box-shadow:0 0 8px '+colour+'88"></div>',
       iconSize:[14,14], iconAnchor:[7,7], className:''
     });
-    L.marker([h.lat, h.lon], {icon:icon})
+    var _hm = L.marker([h.lat, h.lon], {icon:icon});
+    if (h.type==='launch' || h.name.indexOf('Harwell')===0 || h.name.indexOf('National')===0) {
+      _hm.bindTooltip(h.name.indexOf('National')===0 ? 'Leicester' : h.name.split(' ')[0], {permanent:true, direction:'right', offset:[8,0], className:'hub-label'});
+    }
+    _hm
       .bindPopup(
         '<div style="min-width:180px;font-family:system-ui,sans-serif">'+
         '<div style="font-weight:700;font-size:13px;margin-bottom:2px">'+h.name+'</div>'+
