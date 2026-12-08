@@ -548,8 +548,8 @@
   <main class="main-content">
 
     <!-- LIVE broadcast banner — spacewalk -->
-    <a href="https://x.com/i/broadcasts/1AKEmmPPgEgKL" target="_blank" rel="noopener"
-      style="display:flex;align-items:center;gap:14px;background:linear-gradient(135deg,#1a0a0a 0%,#2d0f0f 100%);border:1.5px solid rgba(248,113,113,.35);border-radius:16px;padding:14px 18px;margin-bottom:18px;text-decoration:none;transition:opacity .15s"
+    <a href="https://x.com/i/broadcasts/1AKEmmPPgEgKL" target="_blank" rel="noopener" hidden
+      style="display:none;align-items:center;gap:14px;background:linear-gradient(135deg,#1a0a0a 0%,#2d0f0f 100%);border:1.5px solid rgba(248,113,113,.35);border-radius:16px;padding:14px 18px;margin-bottom:18px;text-decoration:none;transition:opacity .15s"
       onmouseover="this.style.opacity='.85'" onmouseout="this.style.opacity='1'">
       <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
         <span style="width:10px;height:10px;background:#ef4444;border-radius:50%;display:inline-block;box-shadow:0 0 0 3px rgba(239,68,68,.25);animation:live-blink 1.2s ease-in-out infinite"></span>
@@ -572,11 +572,13 @@
       </div>
       <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
         <span style="font-size:11px;color:var(--muted);white-space:nowrap">Stay in the loop</span>
+        <span id="digest-form" style="display:contents">
         <input id="digest-email" type="email" placeholder="your@email.com"
           onkeydown="if(event.key==='Enter') _spaceNotify()"
           style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:5px 9px;color:var(--text);font-size:11px;font-family:inherit;outline:none;width:150px">
         <button onclick="_spaceNotify()"
           style="background:var(--accent);color:#fff;border:none;border-radius:8px;padding:5px 10px;font-size:11px;font-weight:700;cursor:pointer;font-family:inherit">→</button>
+        </span>
         <div id="digest-msg" style="display:none;font-size:11px;font-weight:600"></div>
       </div>
     </div>
@@ -721,18 +723,18 @@
 
       <div class="bento-2" style="margin-bottom:28px">
         <div>
-          <div class="section-label">UK Space Budget 2023/24</div>
+          <div class="section-label">UK Space Agency Budget 2024/25</div>
           <div class="card">
             <div class="budget-total">
-              <div class="budget-total-val">£702M</div>
-              <div class="budget-total-label">Total UK space spending · 2023/24</div>
+              <div class="budget-total-val">£581M</div>
+              <div class="budget-total-label">UKSA funding distributed to the sector · 2024/25</div>
             </div>
             <div id="budget-bars"></div>
             <div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--border);display:grid;grid-template-columns:1fr 1fr;gap:10px">
               <div style="font-size:12px;color:var(--muted)"><span style="color:var(--text);font-weight:700;display:block;font-size:15px">£330M</span>ESA membership &amp; programmes</div>
               <div style="font-size:12px;color:var(--muted)"><span style="color:var(--text);font-weight:700;display:block;font-size:15px">£372M</span>National (UKSA direct)</div>
             </div>
-            <div style="margin-top:10px;font-size:11px;color:var(--subtle)">Source: UK Space Agency · 2024 Size &amp; Health report</div>
+            <div style="margin-top:10px;font-size:11px;color:var(--subtle)">Total: UK Space Agency Annual Report 2024-25 (£580.8m available, 99.6% spent) · Breakdown below is 2023/24 (2024/25 split not yet added)</div>
           </div>
         </div>
         <div>
@@ -740,8 +742,8 @@
           <div class="card">
             <div style="display:flex;flex-direction:column;gap:14px">
               <div style="background:var(--surface2);border-radius:12px;padding:14px">
-                <div style="font-size:28px;font-weight:900;color:var(--accent);letter-spacing:-1px;line-height:1">£17.5B</div>
-                <div style="font-size:12px;color:var(--muted);margin-top:4px">Annual commercial space revenue — one of the best GDP ratios globally</div>
+                <div style="font-size:28px;font-weight:900;color:var(--accent);letter-spacing:-1px;line-height:1">£18.6bn</div>
+                <div style="font-size:12px;color:var(--muted);margin-top:4px">Total UK space sector income, 2022/23 · £7.2bn direct contribution to GDP (Size &amp; Health 2024)</div>
               </div>
               <div style="background:var(--surface2);border-radius:12px;padding:14px">
                 <div style="font-size:28px;font-weight:900;color:var(--green);letter-spacing:-1px;line-height:1">#7</div>
@@ -1488,7 +1490,7 @@ var _SPACE_POWERS = [
   {flag:"🇬🇧", country:"United Kingdom", agency:"UKSA",    budget:"~$0.9B", usd:900,   colour:"#a78bfa",
    crew:false, rank:7, isUK:true,
    programs:["SaxaVord Spaceport","OneWeb broadband","ESA missions","SEN ISS cameras"],
-   strength:"Commercial satellite services leader. £17.5B/yr commercial revenue — one of the best GDP ratios globally.",
+   strength:"Commercial satellite services leader. £18.6bn total sector income (2022/23), £7.2bn GVA.",
    vsUK:"Ranked 7th by budget. Strength is commercial: satellite services, Earth observation, telecoms — not government rockets."},
   {flag:"🇰🇷", country:"South Korea",    agency:"KARI",    budget:"~$0.7B", usd:700,   colour:"#64748b",
    crew:false, rank:8,
@@ -1541,7 +1543,7 @@ var _UK_COMPANIES = [
   {name:"OneWeb / Eutelsat",                  loc:"London",            sector:"broadband",    badge:"#818cf8", url:"https://oneweb.net",                           desc:"LEO satellite constellation delivering global broadband. UK government holds a strategic stake alongside Eutelsat."},
   {name:"Inmarsat",                           loc:"London",            sector:"broadband",    badge:"#818cf8", url:"https://www.inmarsat.com",                     desc:"Global leader in mobile satellite communications since 1979. Flagship British space brand, now part of Viasat."},
   {name:"Reaction Engines",                   loc:"Culham, Oxon",      sector:"propulsion",   badge:"#f59e0b", url:"https://www.reactionengines.co.uk",            desc:"Developing SABRE — a revolutionary hybrid air-breathing rocket engine that could transform access to space. BAE Systems backed."},
-  {name:"Orbex",                              loc:"Forres, Scotland",  sector:"launch",       badge:"#34d399", url:"https://orbex.space",                          desc:"Building Prime — a small orbital rocket. First UK-designed, UK-built launcher to reach orbit from Scottish soil."},
+  {name:"Orbex",                              loc:"Forres, Scotland",  sector:"launch",       badge:"#34d399", url:"https://orbex.space",                          desc:"Developing Prime, a small orbital rocket, to launch from Scottish soil. Not yet reached orbit."},
   {name:"Skyrora",                            loc:"Edinburgh",         sector:"launch",       badge:"#34d399", url:"https://www.skyrora.com",                      desc:"Developing Skyrora XL small launcher for UK orbital launch. Also builds test vehicles for propulsion R&D."},
   {name:"Open Cosmos",                        loc:"Harwell, Oxon",     sector:"satellites",   badge:"#38bdf8", url:"https://opencosmos.com",                       desc:"End-to-end small satellite missions — hardware, software and operations — for commercial and government customers."},
   {name:"Spire Global",                       loc:"Glasgow",           sector:"data",         badge:"#fb923c", url:"https://spire.com",                            desc:"Constellation of over 110 nanosatellites providing maritime, weather and RF data services globally."},
