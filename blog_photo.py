@@ -1,0 +1,240 @@
+"""Photo to blog post, over WhatsApp.
+
+Flow:
+  1. The owner sends a photo, optionally with a line of context ("blog: ...").
+  2. Claude looks at the photo and drafts a post in the owner's voice.
+  3. Miru replies with the draft. The owner answers PUBLISH, EDIT <notes>, or SKIP.
+  4. PUBLISH commits the post (Markdown) and the photo to the mekalav repo.
+     A GitHub Action there builds the Writing pages and the site updates.
+
+Only the owner's WhatsApp number can use this. Everything else is ignored.
+Drafts are stored in ma_details (type "blog_draft"), keyed by the owner's number.
+
+Config (Railway env vars):
+  BLOG_OWNER_NUMBER   whatsapp:+44... number allowed to post
+  ANTHROPIC_API_KEY   already set for Miru
+  GITHUB_BLOG_TOKEN   fine-grained token, contents read/write on gocinemas/mekalav
+"""
+
+import base64
+import datetime
+import io
+import json
+import os
+import re
+
+import requests
+
+REPO = "gocinemas/mekalav"
+BRANCH = "main"
+POSTS_PATH = "writing/posts"
+PHOTOS_PATH = "writing/photos"
+AI_TAG = "Written by AI"
+MODEL = "claude-sonnet-5-5"
+DRAFT_TYPE = "blog_draft"
+
+VOICE_RULES = """You write blog posts for Vikram Mekala, in his voice.
+- Plain English. Short sentences. Lead with the point, not the setup.
+- No throat-clearing openers ("In today's world", "Let's dive in").
+- Avoid binary contrasts ("It's not X. It's Y."), colon reveals and puffery.
+- Concrete over abstract: say what is in the photo, what happened, what it made him think.
+- Active verbs. British spelling. Use £ for money.
+- 120 to 250 words. Two or three short paragraphs, no headings.
+- Do not invent facts that the photo or the owner's note do not support.
+- Write in the first person as Vikram, but never claim things the photo does not show."""
+
+DRAFT_INSTRUCTIONS = """Look at the photo and the owner's note (if any). Return only JSON:
+{"title": "...", "description": "one sentence for search and social", "body": "markdown paragraphs", "tags": ["2 or 3 short topic tags"], "image_alt": "what the photo shows, in a few words"}
+Tags must not include "Written by AI"; that is added automatically."""
+
+
+def owner_number():
+    return (os.environ.get("BLOG_OWNER_NUMBER") or "").strip()
+
+
+def is_owner(from_number):
+    return bool(owner_number()) and from_number == owner_number()
+
+
+def slugify(title):
+    s = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+    return s[:70].rstrip("-") or "post"
+
+
+def _fit_photo(raw_bytes):
+    """Resize to a web-friendly JPEG (max 1600px). Falls back to the original bytes."""
+    try:
+        from PIL import Image
+        img = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
+        img.thumbnail((1600, 1600))
+        out = io.BytesIO()
+        img.save(out, format="JPEG", quality=85, optimize=True)
+        return out.getvalue()
+    except Exception:
+        return raw_bytes
+
+
+def draft_from_photo(photo_bytes, media_type, note, client):
+    """Ask Claude for a draft post. Returns a dict with title, description, body, tags, image_alt."""
+    b64 = base64.standard_b64encode(photo_bytes).decode()
+    prompt = DRAFT_INSTRUCTIONS + (f"\n\nOwner's note: {note}" if note else "\n\nNo note from the owner.")
+    msg = client.messages.create(
+        model=MODEL,
+        max_tokens=900,
+        system=VOICE_RULES,
+        messages=[{
+            "role": "user",
+            "content": [
+                {"type": "image", "source": {"type": "base64", "media_type": media_type or "image/jpeg", "data": b64}},
+                {"type": "text", "text": prompt},
+            ],
+        }],
+    )
+    text = msg.content[0].text
+    m = re.search(r"\{.*\}", text, re.S)
+    data = json.loads(m.group(0))
+    tags = [t for t in data.get("tags", []) if t.lower() != AI_TAG.lower()][:3]
+    return {
+        "title": data["title"].strip(),
+        "description": data["description"].strip(),
+        "body": data["body"].strip(),
+        "tags": tags,
+        "image_alt": data.get("image_alt", "").strip(),
+    }
+
+
+def front_matter_and_body(draft, slug, image_name, date=None):
+    date = (date or datetime.date.today()).isoformat()
+    tags = [AI_TAG] + draft["tags"]
+    tag_list = ", ".join(tags)
+    fm = [
+        "---",
+        f'title: "{draft["title"].replace(chr(34), chr(39))}"',
+        f"date: {date}",
+        f"display_date: {datetime.date.fromisoformat(date).strftime('%B %Y')}",
+        "author: Vikram Mekala",
+        f'description: "{draft["description"].replace(chr(34), chr(39))}"',
+        f"slug: {slug}",
+        f"image: {image_name}",
+        f'image_alt: "{draft["image_alt"].replace(chr(34), chr(39))}"',
+        f"tags: [{tag_list}]",
+        "---",
+        "",
+    ]
+    return "\n".join(fm) + draft["body"] + "\n"
+
+
+# ---------- GitHub (contents API) ----------
+
+def _gh_headers():
+    token = os.environ.get("GITHUB_BLOG_TOKEN", "")
+    if not token:
+        raise RuntimeError("GITHUB_BLOG_TOKEN is not set")
+    return {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"}
+
+
+def _gh_exists(path):
+    r = requests.get(f"https://api.github.com/repos/{REPO}/contents/{path}", headers=_gh_headers(), params={"ref": BRANCH}, timeout=20)
+    return r.status_code == 200
+
+
+def _gh_put(path, content_bytes, message):
+    r = requests.put(
+        f"https://api.github.com/repos/{REPO}/contents/{path}",
+        headers=_gh_headers(),
+        json={"message": message, "branch": BRANCH, "content": base64.b64encode(content_bytes).decode()},
+        timeout=60,
+    )
+    if r.status_code not in (200, 201):
+        raise RuntimeError(f"GitHub {r.status_code} writing {path}: {r.text[:200]}")
+
+
+def unique_slug(title):
+    base = slugify(title)
+    slug, n = base, 2
+    while _gh_exists(f"{POSTS_PATH}/{slug}.md"):
+        slug = f"{base}-{n}"
+        n += 1
+    return slug
+
+
+def publish(draft, photo_bytes):
+    """Commit the photo and the post. Returns the public URL the post will have."""
+    slug = unique_slug(draft["title"])
+    image_name = f"{slug}.jpg"
+    _gh_put(f"{PHOTOS_PATH}/{image_name}", photo_bytes, f"Writing: photo for {slug}")
+    md = front_matter_and_body(draft, slug, image_name)
+    _gh_put(f"{POSTS_PATH}/{slug}.md", md.encode("utf-8"), f"Writing: add post {slug} ({AI_TAG})")
+    return f"https://mekalav.com/writing/{slug}/"
+
+
+# ---------- Draft storage (ma_details) ----------
+
+def save_draft(sb, owner, data):
+    sb.table("ma_details").delete().eq("device_id", owner).eq("type", DRAFT_TYPE).execute()
+    sb.table("ma_details").insert({"device_id": owner, "type": DRAFT_TYPE, "data": data}).execute()
+
+
+def load_draft(sb, owner):
+    rows = sb.table("ma_details").select("data").eq("device_id", owner).eq("type", DRAFT_TYPE).execute().data or []
+    return rows[0]["data"] if rows else None
+
+
+def clear_draft(sb, owner):
+    sb.table("ma_details").delete().eq("device_id", owner).eq("type", DRAFT_TYPE).execute()
+
+
+# ---------- WhatsApp entry points ----------
+
+def handle_photo(from_number, media_url, media_type, caption, sb, client):
+    """Owner sent a photo. Draft a post and reply with it."""
+    if not is_owner(from_number):
+        return None
+    if not media_url or not (media_type or "").startswith("image"):
+        return "Send a photo to start a post."
+    raw = requests.get(media_url, timeout=30).content
+    photo = _fit_photo(raw)
+    note = re.sub(r"^\s*(blog|post)\s*[:\-]?\s*", "", caption or "", flags=re.I).strip()
+    draft = draft_from_photo(photo, "image/jpeg", note, client)
+    draft["photo_b64"] = base64.b64encode(photo).decode()
+    save_draft(sb, from_number, draft)
+    preview = draft["body"].split("\n\n")[0][:240]
+    return (f"Draft ready: {draft['title']}\n\n{preview}...\n\n"
+            "Reply PUBLISH to post it, EDIT and your notes to change it, or SKIP to drop it.")
+
+
+def handle_text(from_number, body, sb, client):
+    """Owner replied to a draft. Returns a reply, or None if this message is not about a draft."""
+    if not is_owner(from_number):
+        return None
+    word = (body or "").strip().lower()
+    if word not in ("publish", "skip") and not word.startswith("edit"):
+        return None
+    draft = load_draft(sb, from_number)
+    if not draft:
+        return None
+    if word == "skip":
+        clear_draft(sb, from_number)
+        return "Dropped. Send another photo whenever you like."
+    if word.startswith("edit"):
+        notes = body.strip()[4:].strip()
+        if not notes:
+            return "Tell me what to change, e.g. EDIT make it shorter and drop the last line."
+        rewrite = client.messages.create(
+            model=MODEL, max_tokens=900, system=VOICE_RULES,
+            messages=[{"role": "user", "content": (
+                f"Current draft as JSON:\n{json.dumps({k: draft[k] for k in ('title','description','body','tags','image_alt')}, ensure_ascii=False)}\n\n"
+                f"Change it as the owner asks: {notes}\n"
+                "Return only the updated JSON with the same keys.")}],
+        )
+        m = re.search(r"\{.*\}", rewrite.content[0].text, re.S)
+        updated = json.loads(m.group(0))
+        draft.update({k: updated[k] for k in ("title", "description", "body", "tags", "image_alt") if k in updated})
+        draft["tags"] = [t for t in draft["tags"] if t.lower() != AI_TAG.lower()][:3]
+        save_draft(sb, from_number, draft)
+        return f"Updated: {draft['title']}\n\n{draft['body'].split(chr(10)+chr(10))[0][:240]}...\n\nReply PUBLISH, EDIT again, or SKIP."
+    # publish
+    photo = base64.b64decode(draft["photo_b64"])
+    url = publish({k: draft[k] for k in ("title", "description", "body", "tags", "image_alt")}, photo)
+    clear_draft(sb, from_number)
+    return f"Published, labelled {AI_TAG}. It goes live in a minute or two: {url}"
