@@ -18,10 +18,12 @@ Config (Railway env vars):
 
 import base64
 import datetime
+import html
 import io
 import json
 import os
 import re
+import secrets
 
 import requests
 
@@ -32,6 +34,7 @@ PHOTOS_PATH = "writing/photos"
 AI_TAG = "Written by AI"
 MODEL = "claude-sonnet-5-5"
 DRAFT_TYPE = "blog_draft"
+VIEW_BASE = "https://miru.humanagency.co/blog/draft"
 
 VOICE_RULES = """You write blog posts for Vikram Mekala, in his voice.
 - Plain English. Short sentences. Lead with the point, not the setup.
@@ -209,10 +212,61 @@ def handle_photo(from_number, media_url, media_type, caption, sb, client):
     except Exception as e:
         raise RuntimeError(f"draft failed: {e}")
     draft["photo_b64"] = base64.b64encode(photo).decode()
+    draft["view_token"] = secrets.token_urlsafe(24)
     save_draft(sb, from_number, draft)
     preview = draft["body"].split("\n\n")[0][:240]
     return (f"Draft ready: {draft['title']}\n\n{preview}...\n\n"
+            f"Read the full draft: {VIEW_BASE}/{draft['view_token']}\n\n"
             "Reply PUBLISH to post it, EDIT and your notes to change it, or SKIP to drop it.")
+
+
+def _draft_for_token(sb, token):
+    """The owner's current draft, if the token matches. Anything else returns None."""
+    draft = load_draft(sb, owner_number())
+    if not draft or not token or not secrets.compare_digest(draft.get("view_token", ""), token):
+        return None
+    return draft
+
+
+def draft_page(sb, token):
+    """HTML for the private draft page, or None if the link is not current."""
+    draft = _draft_for_token(sb, token)
+    if not draft:
+        return None
+    paras = "".join(f"<p>{html.escape(p.strip())}</p>" for p in draft["body"].split("\n\n") if p.strip())
+    tags = " · ".join(html.escape(t) for t in [AI_TAG] + draft["tags"])
+    photo_src = f"/blog/draft/{token}/photo"
+    return f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Draft: {html.escape(draft['title'])}</title>
+<style>
+body {{ font: 17px/1.6 Georgia, serif; color: #1a1a1a; max-width: 640px; margin: 0 auto; padding: 24px 18px 60px; background: #fbfaf7; }}
+.tag {{ font: 12px system-ui, sans-serif; letter-spacing: .04em; text-transform: uppercase; color: #666; }}
+h1 {{ font-size: 30px; line-height: 1.25; margin: 8px 0 6px; }}
+.desc {{ color: #555; font-style: italic; margin: 0 0 18px; }}
+img {{ width: 100%; border-radius: 6px; display: block; margin: 0 0 22px; }}
+p {{ margin: 0 0 16px; }}
+.box {{ font: 14px system-ui, sans-serif; background: #fff; border: 1px solid #e3e0d8; border-radius: 8px; padding: 14px; margin-top: 28px; }}
+</style></head>
+<body>
+<div class="tag">Draft · not published</div>
+<h1>{html.escape(draft['title'])}</h1>
+<p class="desc">{html.escape(draft['description'])}</p>
+<img src="{photo_src}" alt="{html.escape(draft.get('image_alt', ''))}">
+<p class="tag">{tags}</p>
+{paras}
+<div class="box">To publish, reply PUBLISH on WhatsApp. To change it, reply EDIT with your notes. To drop it, reply SKIP.</div>
+</body></html>"""
+
+
+def draft_photo(sb, token):
+    """The draft's photo bytes, or None if the link is not current."""
+    draft = _draft_for_token(sb, token)
+    if not draft:
+        return None
+    return base64.b64decode(draft["photo_b64"])
 
 
 def handle_text(from_number, body, sb, client):

@@ -30107,6 +30107,25 @@ def _wa_search_saves(from_number: str, filter_type: str, timeframe: str, author:
         return "Couldn't search your saves right now."
 
 
+@app.route("/blog/draft/<token>")
+def blog_draft_view(token):
+    """Private page for the owner's current blog draft. The link is only valid while that draft exists."""
+    import blog_photo as _bp
+    page = _bp.draft_page(lib._sb(), token)
+    if page is None:
+        return "Not found", 404
+    return page, 200, {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow"}
+
+
+@app.route("/blog/draft/<token>/photo")
+def blog_draft_photo(token):
+    import blog_photo as _bp
+    data = _bp.draft_photo(lib._sb(), token)
+    if data is None:
+        return "Not found", 404
+    return data, 200, {"Content-Type": "image/jpeg", "Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow"}
+
+
 @app.route("/whatsapp", methods=["POST"])
 def whatsapp_reply():
     try:
