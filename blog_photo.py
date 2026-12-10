@@ -67,16 +67,13 @@ def slugify(title):
 
 
 def _fit_photo(raw_bytes):
-    """Resize to a web-friendly JPEG (max 1600px). Falls back to the original bytes."""
-    try:
-        from PIL import Image
-        img = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
-        img.thumbnail((1600, 1600))
-        out = io.BytesIO()
-        img.save(out, format="JPEG", quality=85, optimize=True)
-        return out.getvalue()
-    except Exception:
-        return raw_bytes
+    """Resize to a web-friendly JPEG (max 1600px). Raises if the bytes are not a readable image."""
+    from PIL import Image
+    img = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
+    img.thumbnail((1600, 1600))
+    out = io.BytesIO()
+    img.save(out, format="JPEG", quality=85, optimize=True)
+    return out.getvalue()
 
 
 def draft_from_photo(photo_bytes, media_type, note, client):
@@ -197,10 +194,20 @@ def handle_photo(from_number, media_url, media_type, caption, sb, client):
         return None
     if not media_url or not (media_type or "").startswith("image"):
         return "Send a photo to start a post."
-    raw = requests.get(media_url, timeout=30).content
-    photo = _fit_photo(raw)
+    # Twilio media URLs need the account credentials; without them we get an error page, not the photo.
+    auth = (os.environ.get("TWILIO_ACCOUNT_SID", ""), os.environ.get("TWILIO_AUTH_TOKEN", ""))
+    r = requests.get(media_url, auth=auth, timeout=30)
+    if r.status_code != 200:
+        raise RuntimeError(f"photo download failed: HTTP {r.status_code}")
+    try:
+        photo = _fit_photo(r.content)
+    except Exception as e:
+        return f"I couldn't read that photo ({e}). Try sending it again as a JPG."
     note = re.sub(r"^\s*(blog|post)\s*[:\-]?\s*", "", caption or "", flags=re.I).strip()
-    draft = draft_from_photo(photo, "image/jpeg", note, client)
+    try:
+        draft = draft_from_photo(photo, "image/jpeg", note, client)
+    except Exception as e:
+        raise RuntimeError(f"draft failed: {e}")
     draft["photo_b64"] = base64.b64encode(photo).decode()
     save_draft(sb, from_number, draft)
     preview = draft["body"].split("\n\n")[0][:240]
