@@ -53,7 +53,7 @@ Tags must not include "Written by AI"; that is added automatically.
 Source rules:
 - Use only what is visible in the photo and what the owner's note says. Do not add facts from memory or elsewhere.
 - Quote figures exactly as printed. Do not round, convert or estimate.
-- If the photo is cropped or cut off, say so in the post rather than filling the gap.
+- Only mention cropping or a cut-off part if the missing part changes what is shown. Otherwise write about what is visible.
 - Include every detail from the owner's note (for example a caption, event or counterpoint), and give it the weight the owner gave it."""
 
 # Examples of the owner's own writing, loaded from the portfolio repo, so drafts match his real voice.
@@ -380,3 +380,28 @@ def start_photo_draft(from_number, media_url, media_type, caption, sb, client):
 
     threading.Thread(target=run, daemon=True).start()
     return "Got it. Drafting your post now. The draft follows in a minute."
+
+
+def handle_text_async(from_number, body, sb, client):
+    """Draft replies (PUBLISH / EDIT / SKIP) run in the background, so Twilio gets an answer at once.
+    Returns None when the message is not a reply to a draft, so the normal flow handles it."""
+    if not is_owner(from_number):
+        return None
+    word = (body or "").strip().lower()
+    if word not in ("publish", "skip") and not word.startswith("edit"):
+        return None
+    if not load_draft(sb, from_number):
+        return None
+    import threading
+
+    def run():
+        try:
+            reply = handle_text(from_number, body, sb, client)
+        except Exception as e:
+            print(f"[blog] reply failed: {e}", flush=True)
+            reply = "Couldn't do that just now. Try again in a minute."
+        if reply:
+            send_whatsapp(from_number, reply)
+
+    threading.Thread(target=run, daemon=True).start()
+    return "On it."

@@ -1974,7 +1974,7 @@ def sms_reply():
                 _breply = _bp.start_photo_draft(from_number, request.form.get("MediaUrl0", ""),
                                            request.form.get("MediaContentType0", ""), body, _bsb, Anthropic())
             else:
-                _breply = _bp.handle_text(from_number, body, _bsb, Anthropic())
+                _breply = _bp.handle_text_async(from_number, body, _bsb, Anthropic())
             if _breply:
                 resp.message(_breply)
                 return str(resp)
@@ -1996,7 +1996,7 @@ def sms_reply():
                     _breply = _bp.start_photo_draft(from_number, request.form.get("MediaUrl0", ""),
                                                request.form.get("MediaContentType0", ""), body, _bsb, Anthropic())
             else:
-                _breply = _bp.handle_text(from_number, body, _bsb, Anthropic())
+                _breply = _bp.handle_text_async(from_number, body, _bsb, Anthropic())
             if _breply:
                 resp.message(_breply)
                 return str(resp)
@@ -30157,7 +30157,7 @@ def _whatsapp_reply_inner():
                 _breply = _bp.start_photo_draft(from_number, request.form.get("MediaUrl0", ""),
                                            request.form.get("MediaContentType0", ""), body, _bsb, Anthropic())
             else:
-                _breply = _bp.handle_text(from_number, body, _bsb, Anthropic())
+                _breply = _bp.handle_text_async(from_number, body, _bsb, Anthropic())
             if _breply:
                 resp.message(_breply)
                 return str(resp)
@@ -30179,7 +30179,7 @@ def _whatsapp_reply_inner():
                     _breply = _bp.start_photo_draft(from_number, request.form.get("MediaUrl0", ""),
                                                request.form.get("MediaContentType0", ""), body, _bsb, Anthropic())
             else:
-                _breply = _bp.handle_text(from_number, body, _bsb, Anthropic())
+                _breply = _bp.handle_text_async(from_number, body, _bsb, Anthropic())
             if _breply:
                 resp.message(_breply)
                 return str(resp)
