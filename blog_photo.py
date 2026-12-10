@@ -170,6 +170,7 @@ def front_matter_and_body(draft, slug, image_name, date=None):
         f"image: {image_name}",
         f'image_alt: "{draft["image_alt"].replace(chr(34), chr(39))}"',
         f"tags: [{tag_list}]",
+        "source: whatsapp",
         "---",
         "",
     ]
