@@ -117,13 +117,21 @@ def _fit_photo(raw_bytes):
     return out.getvalue()
 
 
+def reply_text(msg):
+    """The text of a model reply. Thinking blocks are skipped; the answer is the text block."""
+    for block in msg.content:
+        if getattr(block, "type", "") == "text":
+            return block.text
+    raise RuntimeError("model reply had no text block")
+
+
 def draft_from_photo(photo_bytes, media_type, note, client):
     """Ask Claude for a draft post. Returns a dict with title, description, body, tags, image_alt."""
     b64 = base64.standard_b64encode(photo_bytes).decode()
     prompt = DRAFT_INSTRUCTIONS + (f"\n\nOwner's note: {note}" if note else "\n\nNo note from the owner.")
     msg = client.messages.create(
         model=MODEL,
-        max_tokens=900,
+        max_tokens=4000,
         system=build_system(),
         messages=[{
             "role": "user",
@@ -133,7 +141,7 @@ def draft_from_photo(photo_bytes, media_type, note, client):
             ],
         }],
     )
-    text = msg.content[0].text
+    text = reply_text(msg)
     m = re.search(r"\{.*\}", text, re.S)
     data = json.loads(m.group(0))
     tags = [t for t in data.get("tags", []) if t.lower() != AI_TAG.lower()][:3]
@@ -325,13 +333,13 @@ def handle_text(from_number, body, sb, client):
         if not notes:
             return "Tell me what to change, e.g. EDIT make it shorter and drop the last line."
         rewrite = client.messages.create(
-            model=MODEL, max_tokens=900, system=VOICE_RULES,
+            model=MODEL, max_tokens=4000, system=VOICE_RULES,
             messages=[{"role": "user", "content": (
                 f"Current draft as JSON:\n{json.dumps({k: draft[k] for k in ('title','description','body','tags','image_alt')}, ensure_ascii=False)}\n\n"
                 f"Change it as the owner asks: {notes}\n"
                 "Return only the updated JSON with the same keys.")}],
         )
-        m = re.search(r"\{.*\}", rewrite.content[0].text, re.S)
+        m = re.search(r"\{.*\}", reply_text(rewrite), re.S)
         updated = json.loads(m.group(0))
         draft.update({k: updated[k] for k in ("title", "description", "body", "tags", "image_alt") if k in updated})
         draft["tags"] = [t for t in draft["tags"] if t.lower() != AI_TAG.lower()][:3]
