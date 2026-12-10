@@ -1964,6 +1964,25 @@ def sms_reply():
     # NOTE: Life advice & shopping moved to separate products
     # This WhatsApp bot focuses on LOCAL + REAL-TIME intelligence only
 
+    # Owner only: photo to blog post, and replies to a draft (PUBLISH / EDIT / SKIP). See blog_photo.py
+    try:
+        import blog_photo as _bp
+        if _bp.is_owner(from_number):
+            from anthropic import Anthropic
+            _bsb = lib._sb()
+            if request.form.get("NumMedia", "0") not in ("0", ""):
+                _breply = _bp.handle_photo(from_number, request.form.get("MediaUrl0", ""),
+                                           request.form.get("MediaContentType0", ""), body, _bsb, Anthropic())
+            else:
+                _breply = _bp.handle_text(from_number, body, _bsb, Anthropic())
+            if _breply:
+                resp.message(_breply)
+                return str(resp)
+    except Exception as _be:
+        app.logger.error(f"[blog] {_be}", exc_info=True)
+        resp.message("Couldn't do that just now. Try again in a minute.")
+        return str(resp)
+
     # Handle "event" command with poster image
     if body.lower().startswith("event") and request.form.get("NumMedia", "0") != "0":
         try:
