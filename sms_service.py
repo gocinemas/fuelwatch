@@ -30149,6 +30149,7 @@ def _whatsapp_reply_inner():
     # Owner only: photo to blog post, and replies to a draft (PUBLISH / EDIT / SKIP). See blog_photo.py
     try:
         import blog_photo as _bp
+        print(f"[blog-hook] from={from_number!r} owner={_bp.owner_number()!r} numMedia={request.form.get('NumMedia')!r} body={body!r}", flush=True)
         if _bp.is_owner(from_number):
             from anthropic import Anthropic
             _bsb = lib._sb()
