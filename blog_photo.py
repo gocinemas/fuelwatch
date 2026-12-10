@@ -48,7 +48,45 @@ VOICE_RULES = """You write blog posts for Vikram Mekala, in his voice.
 
 DRAFT_INSTRUCTIONS = """Look at the photo and the owner's note (if any). Return only JSON:
 {"title": "...", "description": "one sentence for search and social", "body": "markdown paragraphs", "tags": ["2 or 3 short topic tags"], "image_alt": "what the photo shows, in a few words"}
-Tags must not include "Written by AI"; that is added automatically."""
+Tags must not include "Written by AI"; that is added automatically.
+
+Source rules:
+- Use only what is visible in the photo and what the owner's note says. Do not add facts from memory or elsewhere.
+- Quote figures exactly as printed. Do not round, convert or estimate.
+- If the photo is cropped or cut off, say so in the post rather than filling the gap.
+- Include every detail from the owner's note (for example a caption, event or counterpoint), and give it the weight the owner gave it."""
+
+# Examples of the owner's own writing, loaded from the portfolio repo, so drafts match his real voice.
+_SAMPLE_CACHE = {"at": 0.0, "text": ""}
+
+
+def voice_samples():
+    """Three recent posts from the portfolio repo, cached for an hour. Empty string if unavailable."""
+    import time
+    if time.time() - _SAMPLE_CACHE["at"] < 3600 and _SAMPLE_CACHE["text"]:
+        return _SAMPLE_CACHE["text"]
+    try:
+        token = os.environ.get("GITHUB_BLOG_TOKEN", "")
+        headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"} if token else {}
+        listing = requests.get(f"https://api.github.com/repos/{REPO}/contents/{POSTS_PATH}?ref={BRANCH}", headers=headers, timeout=20).json()
+        names = sorted([f["name"] for f in listing if f.get("name", "").endswith(".md")], reverse=True)[:3]
+        parts = []
+        for name in names:
+            raw = requests.get(f"https://api.github.com/repos/{REPO}/contents/{POSTS_PATH}/{name}?ref={BRANCH}",
+                               headers={**headers, "Accept": "application/vnd.github.raw"}, timeout=20).text
+            parts.append(raw[:2000])
+        text = "\n\n---\n\n".join(parts)
+        _SAMPLE_CACHE.update(at=time.time(), text=text)
+        return text
+    except Exception:
+        return ""
+
+
+def build_system():
+    samples = voice_samples()
+    if not samples:
+        return VOICE_RULES
+    return VOICE_RULES + "\n\nHere are three of his published posts. Match their sentence length, plainness and tone. Do not copy their content:\n\n" + samples
 
 
 def owner_number():
@@ -86,7 +124,7 @@ def draft_from_photo(photo_bytes, media_type, note, client):
     msg = client.messages.create(
         model=MODEL,
         max_tokens=900,
-        system=VOICE_RULES,
+        system=build_system(),
         messages=[{
             "role": "user",
             "content": [
