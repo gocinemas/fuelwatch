@@ -350,3 +350,33 @@ def handle_text(from_number, body, sb, client):
     url = publish({k: draft[k] for k in ("title", "description", "body", "tags", "image_alt")}, photo)
     clear_draft(sb, from_number)
     return f"Published, labelled {AI_TAG}. It goes live in a minute or two: {url}"
+
+
+def send_whatsapp(to, text):
+    """Send a WhatsApp message to the owner through Twilio's REST API."""
+    sid = os.environ.get("TWILIO_ACCOUNT_SID", "")
+    token = os.environ.get("TWILIO_AUTH_TOKEN", "")
+    frm = os.environ.get("TWILIO_WHATSAPP_FROM", "")
+    if frm and not frm.startswith("whatsapp:"):
+        frm = "whatsapp:" + frm
+    r = requests.post(f"https://api.twilio.com/2010-04-01/Accounts/{sid}/Messages.json",
+                      auth=(sid, token), data={"From": frm, "To": to, "Body": text}, timeout=30)
+    if r.status_code >= 300:
+        print(f"[blog] send failed {r.status_code}: {r.text[:200]}", flush=True)
+
+
+def start_photo_draft(from_number, media_url, media_type, caption, sb, client):
+    """Acknowledge at once (Twilio drops webhooks that take too long), then send the draft as its own message."""
+    import threading
+
+    def run():
+        try:
+            reply = handle_photo(from_number, media_url, media_type, caption, sb, client)
+        except Exception as e:
+            print(f"[blog] draft failed: {e}", flush=True)
+            reply = "I couldn't draft that one. Send it again with 'post' as the caption."
+        if reply:
+            send_whatsapp(from_number, reply)
+
+    threading.Thread(target=run, daemon=True).start()
+    return "Got it. Drafting your post now. The draft follows in a minute."

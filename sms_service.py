@@ -1971,7 +1971,7 @@ def sms_reply():
             from anthropic import Anthropic
             _bsb = lib._sb()
             if request.form.get("NumMedia", "0") not in ("0", ""):
-                _breply = _bp.handle_photo(from_number, request.form.get("MediaUrl0", ""),
+                _breply = _bp.start_photo_draft(from_number, request.form.get("MediaUrl0", ""),
                                            request.form.get("MediaContentType0", ""), body, _bsb, Anthropic())
             else:
                 _breply = _bp.handle_text(from_number, body, _bsb, Anthropic())
@@ -1993,7 +1993,7 @@ def sms_reply():
             _breply = None
             if request.form.get("NumMedia", "0") not in ("0", ""):
                 if _bp.wants_blog(body):
-                    _breply = _bp.handle_photo(from_number, request.form.get("MediaUrl0", ""),
+                    _breply = _bp.start_photo_draft(from_number, request.form.get("MediaUrl0", ""),
                                                request.form.get("MediaContentType0", ""), body, _bsb, Anthropic())
             else:
                 _breply = _bp.handle_text(from_number, body, _bsb, Anthropic())
@@ -30154,7 +30154,7 @@ def _whatsapp_reply_inner():
             from anthropic import Anthropic
             _bsb = lib._sb()
             if request.form.get("NumMedia", "0") not in ("0", ""):
-                _breply = _bp.handle_photo(from_number, request.form.get("MediaUrl0", ""),
+                _breply = _bp.start_photo_draft(from_number, request.form.get("MediaUrl0", ""),
                                            request.form.get("MediaContentType0", ""), body, _bsb, Anthropic())
             else:
                 _breply = _bp.handle_text(from_number, body, _bsb, Anthropic())
@@ -30176,7 +30176,7 @@ def _whatsapp_reply_inner():
             _breply = None
             if request.form.get("NumMedia", "0") not in ("0", ""):
                 if _bp.wants_blog(body):
-                    _breply = _bp.handle_photo(from_number, request.form.get("MediaUrl0", ""),
+                    _breply = _bp.start_photo_draft(from_number, request.form.get("MediaUrl0", ""),
                                                request.form.get("MediaContentType0", ""), body, _bsb, Anthropic())
             else:
                 _breply = _bp.handle_text(from_number, body, _bsb, Anthropic())
