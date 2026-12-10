@@ -24,6 +24,7 @@ import json
 import os
 import re
 import secrets
+import time
 
 import requests
 
@@ -245,11 +246,22 @@ def handle_photo(from_number, media_url, media_type, caption, sb, client):
         return "Send a photo to start a post."
     # Twilio media URLs need the account credentials; without them we get an error page, not the photo.
     auth = (os.environ.get("TWILIO_ACCOUNT_SID", ""), os.environ.get("TWILIO_AUTH_TOKEN", ""))
-    r = requests.get(media_url, auth=auth, timeout=30)
-    if r.status_code != 200:
-        raise RuntimeError(f"photo download failed: HTTP {r.status_code}")
+    # Twilio sometimes returns 404 for a media URL that is a few seconds from being ready, so retry before giving up.
+    raw = None
+    status = None
+    for wait in (0, 3, 8):
+        if wait:
+            time.sleep(wait)
+        r = requests.get(media_url, auth=auth, timeout=30)
+        status = r.status_code
+        if status == 200:
+            raw = r.content
+            break
+    if raw is None:
+        print(f"[blog] photo download failed: HTTP {status}", flush=True)
+        return "I couldn't fetch that photo from WhatsApp. Send it again and I'll draft the post."
     try:
-        photo = _fit_photo(r.content)
+        photo = _fit_photo(raw)
     except Exception as e:
         return f"I couldn't read that photo ({e}). Try sending it again as a JPG."
     note = re.sub(r"^\s*(blog|post)\s*[:\-]?\s*", "", caption or "", flags=re.I).strip()
@@ -374,7 +386,7 @@ def start_photo_draft(from_number, media_url, media_type, caption, sb, client):
             reply = handle_photo(from_number, media_url, media_type, caption, sb, client)
         except Exception as e:
             print(f"[blog] draft failed: {e}", flush=True)
-            reply = "I couldn't draft that one. Send it again with 'post' as the caption."
+            reply = "I couldn't draft that one. Send the photo again and I'll have another go."
         if reply:
             send_whatsapp(from_number, reply)
 
