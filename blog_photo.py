@@ -56,6 +56,11 @@ def is_owner(from_number):
     return bool(owner_number()) and from_number == owner_number()
 
 
+def wants_blog(caption):
+    """Only a photo captioned 'blog ...' or 'post ...' starts a draft. Other photos (receipts etc.) go to the normal flow."""
+    return bool(re.match(r"^\s*(blog|post)\b", caption or "", re.I))
+
+
 def slugify(title):
     s = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
     return s[:70].rstrip("-") or "post"
