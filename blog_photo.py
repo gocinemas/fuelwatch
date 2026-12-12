@@ -110,8 +110,8 @@ def is_owner(from_number):
 
 
 def wants_blog(caption):
-    """Only a photo captioned 'blog ...' or 'post ...' starts a draft. Other photos (receipts etc.) go to the normal flow."""
-    return bool(re.match(r"^\s*(blog|post)\b", caption or "", re.I))
+    """A photo captioned 'blog', 'post' or 'brand' starts a draft straight away. Other photos get the choice menu."""
+    return bool(re.match(r"^\s*(blog|post|brand)\b", caption or "", re.I))
 
 
 def slugify(title):
@@ -256,16 +256,11 @@ def clear_draft(sb, owner):
 
 # ---------- WhatsApp entry points ----------
 
-def handle_photo(from_number, media_url, media_type, caption, sb, client):
-    """Owner sent a photo. Draft a post and reply with it."""
-    if not is_owner(from_number):
-        return None
-    if not media_url or not (media_type or "").startswith("image"):
-        return "Send a photo to start a post."
+def _download_photo(media_url):
+    """The raw bytes of a Twilio photo. Raises RuntimeError if it cannot be fetched."""
     # Twilio media URLs need the account credentials; without them we get an error page, not the photo.
     auth = (os.environ.get("TWILIO_ACCOUNT_SID", ""), os.environ.get("TWILIO_AUTH_TOKEN", ""))
     # Twilio sometimes returns 404 for a media URL that is a few seconds from being ready, so retry before giving up.
-    raw = None
     status = None
     for wait in (0, 3, 8):
         if wait:
@@ -273,20 +268,13 @@ def handle_photo(from_number, media_url, media_type, caption, sb, client):
         r = requests.get(media_url, auth=auth, timeout=30)
         status = r.status_code
         if status == 200:
-            raw = r.content
-            break
-    if raw is None:
-        print(f"[blog] photo download failed: HTTP {status}", flush=True)
-        return "I couldn't fetch that photo from WhatsApp. Send it again and I'll draft the post."
-    try:
-        photo = _fit_photo(raw)
-    except Exception as e:
-        return f"I couldn't read that photo ({e}). Try sending it again as a JPG."
-    note = re.sub(r"^\s*(blog|post)\s*[:\-]?\s*", "", caption or "", flags=re.I).strip()
-    try:
-        draft = draft_from_photo(photo, "image/jpeg", note, client)
-    except Exception as e:
-        raise RuntimeError(f"draft failed: {e}")
+            return r.content
+    raise RuntimeError(f"photo download failed: HTTP {status}")
+
+
+def _draft_reply(from_number, photo, note, sb, client):
+    """Draft a post from a JPEG, save it as the owner's current draft, and return the WhatsApp reply."""
+    draft = draft_from_photo(photo, "image/jpeg", note, client)
     draft["photo_b64"] = base64.b64encode(photo).decode()
     draft["view_token"] = secrets.token_urlsafe(24)
     save_draft(sb, from_number, draft)
@@ -294,6 +282,120 @@ def handle_photo(from_number, media_url, media_type, caption, sb, client):
     return (f"Draft ready: {draft['title']}\n\n{preview}...\n\n"
             f"Read the full draft: {VIEW_BASE}/{draft['view_token']}\n\n"
             "Reply PUBLISH to post it, EDIT and your notes to change it, or SKIP to drop it.")
+
+
+def handle_photo(from_number, media_url, media_type, caption, sb, client):
+    """Owner sent a photo with a 'blog' or 'post' caption. Draft a post and reply with it."""
+    if not is_owner(from_number):
+        return None
+    if not media_url or not (media_type or "").startswith("image"):
+        return "Send a photo to start a post."
+    try:
+        raw = _download_photo(media_url)
+    except RuntimeError as e:
+        print(f"[blog] {e}", flush=True)
+        return "I couldn't fetch that photo from WhatsApp. Send it again and I'll draft the post."
+    try:
+        photo = _fit_photo(raw)
+    except Exception as e:
+        return f"I couldn't read that photo ({e}). Try sending it again as a JPG."
+    note = re.sub(r"^\s*(blog|post|brand)\s*[:\-]?\s*", "", caption or "", flags=re.I).strip()
+    try:
+        return _draft_reply(from_number, photo, note, sb, client)
+    except Exception as e:
+        raise RuntimeError(f"draft failed: {e}")
+
+
+# ---------- Photo menu: send a photo, then choose what to do with it ----------
+
+PENDING_TYPE = "photo_pending"
+PENDING_MINUTES = 60
+CLASSIFY_MODEL = "claude-haiku-5-5"
+MENU_TEXT = ("Got your photo. What do you want to do with it?\n\n"
+             "1. Log as an expense\n"
+             "2. Write a post\n\n"
+             "Reply with 1 or 2.")
+
+
+def classify_photo(photo_bytes, client):
+    """'receipt' if the photo is a shop receipt or till slip, otherwise 'other'."""
+    b64 = base64.standard_b64encode(photo_bytes).decode()
+    msg = client.messages.create(
+        model=CLASSIFY_MODEL,
+        max_tokens=10,
+        messages=[{"role": "user", "content": [
+            {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": b64}},
+            {"type": "text", "text": "Is this a shop receipt or till slip? Answer with one word: receipt or other."},
+        ]}],
+    )
+    return "receipt" if reply_text(msg).strip().lower().startswith("receipt") else "other"
+
+
+def save_pending(sb, owner, data):
+    sb.table("ma_details").delete().eq("device_id", owner).eq("type", PENDING_TYPE).execute()
+    sb.table("ma_details").insert({"device_id": owner, "type": PENDING_TYPE, "data": data}).execute()
+
+
+def _take_pending(sb, owner):
+    """The waiting photo if it is still fresh. The stored photo is cleared either way."""
+    rows = sb.table("ma_details").select("data").eq("device_id", owner).eq("type", PENDING_TYPE).execute().data or []
+    if not rows:
+        return None
+    sb.table("ma_details").delete().eq("device_id", owner).eq("type", PENDING_TYPE).execute()
+    data = rows[0]["data"]
+    if time.time() - data.get("at", 0) > PENDING_MINUTES * 60:
+        return None
+    return data
+
+
+def start_photo_menu(from_number, media_url, media_type, sb, client):
+    """Owner sent a photo with no 'blog' caption. Store it, then send the choice menu once it has been checked."""
+    import threading
+    if not media_url or not (media_type or "").startswith("image"):
+        return "Send a photo to start."
+
+    def run():
+        try:
+            photo = _fit_photo(_download_photo(media_url))
+            suggest = classify_photo(photo, client)
+            save_pending(sb, from_number, {
+                "media_url": media_url, "media_type": media_type,
+                "photo_b64": base64.b64encode(photo).decode(),
+                "suggest": suggest, "at": time.time(),
+            })
+            send_whatsapp(from_number, MENU_TEXT)
+        except Exception as e:
+            print(f"[blog] photo menu failed: {e}", flush=True)
+            send_whatsapp(from_number, "I couldn't read that photo. Send it again and I'll try once more.")
+
+    threading.Thread(target=run, daemon=True).start()
+    return "Got it. Give me a second."
+
+
+def menu_choice(from_number, body, sb):
+    """A reply of 1 or 2 while a photo is waiting. Returns ('expense' | 'post', pending), or (None, None)."""
+    if not is_owner(from_number) or (body or "").strip() not in ("1", "2"):
+        return None, None
+    pending = _take_pending(sb, from_number)
+    if not pending:
+        return None, None
+    return ("expense" if body.strip() == "1" else "post"), pending
+
+
+def post_from_pending(from_number, pending, sb, client):
+    """Start a blog draft from the waiting photo. The draft follows as its own message."""
+    import threading
+
+    def run():
+        try:
+            reply = _draft_reply(from_number, base64.b64decode(pending["photo_b64"]), "", sb, client)
+        except Exception as e:
+            print(f"[blog] draft from menu failed: {e}", flush=True)
+            reply = "I couldn't draft that one. Send the photo again and I'll have another go."
+        send_whatsapp(from_number, reply)
+
+    threading.Thread(target=run, daemon=True).start()
+    return "On it. The draft follows in a minute."
 
 
 def _draft_for_token(sb, token):

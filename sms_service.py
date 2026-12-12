@@ -30127,40 +30127,44 @@ def _whatsapp_reply_inner():
 
     resp = MessagingResponse()
 
-    # Owner only: photo to blog post, and replies to a draft (PUBLISH / EDIT / SKIP). See blog_photo.py
-    try:
-        import blog_photo as _bp
-        print(f"[blog-hook] from={from_number!r} owner={_bp.owner_number()!r} numMedia={request.form.get('NumMedia')!r} body={body!r}", flush=True)
-        if _bp.is_owner(from_number):
-            from anthropic import Anthropic
-            _bsb = lib._sb()
-            if request.form.get("NumMedia", "0") not in ("0", ""):
-                _breply = _bp.start_photo_draft(from_number, request.form.get("MediaUrl0", ""),
-                                           request.form.get("MediaContentType0", ""), body, _bsb, Anthropic())
-            else:
-                _breply = _bp.handle_text_async(from_number, body, _bsb, Anthropic())
-            if _breply:
-                resp.message(_breply)
-                return str(resp)
-    except Exception as _be:
-        app.logger.error(f"[blog] {_be}", exc_info=True)
-        resp.message("Couldn't do that just now. Try again in a minute.")
-        return str(resp)
-
-    # Owner only: photo to blog post, and replies to a draft (PUBLISH / EDIT / SKIP). See blog_photo.py
-    # Photos only start a draft when captioned "blog ..." or "post ...", so receipts and other photos are unaffected.
+    # Owner only: photos and replies for the blog and expense menu. See blog_photo.py
+    # A photo captioned blog/post/brand drafts a post at once. Any other photo gets a menu: 1 = expense, 2 = post.
     try:
         import blog_photo as _bp
         if _bp.is_owner(from_number):
             from anthropic import Anthropic
             _bsb = lib._sb()
+            _bclient = Anthropic()
             _breply = None
             if request.form.get("NumMedia", "0") not in ("0", ""):
-                if _bp.wants_blog(body):
-                    _breply = _bp.start_photo_draft(from_number, request.form.get("MediaUrl0", ""),
-                                               request.form.get("MediaContentType0", ""), body, _bsb, Anthropic())
+                _media_url = request.form.get("MediaUrl0", "")
+                _media_type = request.form.get("MediaContentType0", "")
+                if body.lower().startswith("event"):
+                    _breply = None  # the event poster command below handles this photo
+                elif _bp.wants_blog(body):
+                    _breply = _bp.start_photo_draft(from_number, _media_url, _media_type, body, _bsb, _bclient)
+                else:
+                    _breply = _bp.start_photo_menu(from_number, _media_url, _media_type, _bsb, _bclient)
             else:
-                _breply = _bp.handle_text_async(from_number, body, _bsb, Anthropic())
+                _choice, _pending = _bp.menu_choice(from_number, body, _bsb)
+                if _choice == "expense":
+                    import threading
+
+                    def _log_expense(_num=from_number, _p=_pending):
+                        try:
+                            _r = _wa_process_image(_num, _p["media_url"], _p["media_type"])
+                        except Exception as _ee:
+                            app.logger.error(f"[menu] expense failed: {_ee}", exc_info=True)
+                            _r = "I couldn't log that receipt just now. Send it again."
+                        if _r:
+                            _bp.send_whatsapp(_num, _r)
+
+                    threading.Thread(target=_log_expense, daemon=True).start()
+                    _breply = "Logging it now."
+                elif _choice == "post":
+                    _breply = _bp.post_from_pending(from_number, _pending, _bsb, _bclient)
+                else:
+                    _breply = _bp.handle_text_async(from_number, body, _bsb, _bclient)
             if _breply:
                 resp.message(_breply)
                 return str(resp)
