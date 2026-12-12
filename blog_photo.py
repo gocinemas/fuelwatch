@@ -320,15 +320,20 @@ MENU_TEXT = ("Got your photo. What do you want to do with it?\n\n"
 def classify_photo(photo_bytes, client):
     """'receipt' if the photo is a shop receipt or till slip, otherwise 'other'."""
     b64 = base64.standard_b64encode(photo_bytes).decode()
-    msg = client.messages.create(
-        model=CLASSIFY_MODEL,
-        max_tokens=10,
-        messages=[{"role": "user", "content": [
-            {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": b64}},
-            {"type": "text", "text": "Is this a shop receipt or till slip? Answer with one word: receipt or other."},
-        ]}],
-    )
-    return "receipt" if reply_text(msg).strip().lower().startswith("receipt") else "other"
+    try:
+        msg = client.messages.create(
+            model=CLASSIFY_MODEL,
+            max_tokens=300,  # a small limit can be used up by thinking before any text comes back
+            messages=[{"role": "user", "content": [
+                {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": b64}},
+                {"type": "text", "text": "Is this a shop receipt or till slip? Answer with one word: receipt or other."},
+            ]}],
+        )
+        return "receipt" if reply_text(msg).strip().lower().startswith("receipt") else "other"
+    except Exception as e:
+        # The menu still works without a suggestion, so a failed check should not block it.
+        print(f"[blog] receipt check failed, defaulting to other: {e}", flush=True)
+        return "other"
 
 
 def save_pending(sb, owner, data):
