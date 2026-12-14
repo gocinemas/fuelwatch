@@ -30146,8 +30146,10 @@ def _whatsapp_reply_inner():
                 else:
                     _breply = _bp.start_photo_menu(from_number, _media_url, _media_type, _bsb, _bclient)
             else:
-                _choice, _pending = _bp.menu_choice(from_number, body, _bsb)
-                if _choice == "expense":
+                _choice, _pending, _note = _bp.menu_choice(from_number, body, _bsb)
+                if _choice == "ask":
+                    _breply = _bp.ASK_NOTE_TEXT
+                elif _choice == "expense":
                     import threading
 
                     def _log_expense(_num=from_number, _p=_pending):
@@ -30162,7 +30164,7 @@ def _whatsapp_reply_inner():
                     threading.Thread(target=_log_expense, daemon=True).start()
                     _breply = "Logging it now."
                 elif _choice == "post":
-                    _breply = _bp.post_from_pending(from_number, _pending, _bsb, _bclient)
+                    _breply = _bp.post_from_pending(from_number, _pending, _note, _bsb, _bclient)
                 else:
                     _breply = _bp.handle_text_async(from_number, body, _bsb, _bclient)
             if _breply:

@@ -52,8 +52,10 @@ DRAFT_INSTRUCTIONS = """Look at the photo and the owner's note (if any). Return 
 Tags must not include "Written by AI"; that is added automatically.
 
 Human element:
-- Give the post a point of view. Say, in one or two sentences, what the photo makes a reader notice or wonder, written as an observation. Do not invent a memory, a conversation or a feeling that the owner's note does not give.
-- End the post with one plain line on why it is worth a second look. No slogan, no call to action.
+- The tone is flexible. It can be poetic, emotional, plain description with a bit of story, or a straight observation. Match the owner's note: if it is a feeling, write the feeling; if it is a story, tell the story; if it is a simple thing, keep it simple.
+- Imagery and feeling are fine when they come from the photo or the note. Do not invent facts: no names, places, dates, events or quotes that are not in the photo, the note or the search results.
+- If the note says something is special, funny or sad, the post should back that up with what is visible. Never contradict the note.
+- Avoid a closing slogan or a line that tells the reader how to feel.
 
 Looking things up:
 - If the photo shows a bench, a plaque, a sign, a saying or quote, or a named place, search the web for it (at most 3 searches). Use the photo's exact wording in the search.
@@ -310,6 +312,7 @@ def handle_photo(from_number, media_url, media_type, caption, sb, client):
 
 PENDING_TYPE = "photo_pending"
 PENDING_MINUTES = 60
+NOTE_MINUTES = 10
 CLASSIFY_MODEL = "claude-haiku-5-5"
 MENU_TEXT = ("Got your photo. What do you want to do with it?\n\n"
              "1. Log as an expense\n"
@@ -341,16 +344,20 @@ def save_pending(sb, owner, data):
     sb.table("ma_details").insert({"device_id": owner, "type": PENDING_TYPE, "data": data}).execute()
 
 
-def _take_pending(sb, owner):
-    """The waiting photo if it is still fresh. The stored photo is cleared either way."""
+def _load_pending(sb, owner):
+    """The waiting photo if it is still fresh. Not cleared. Waiting for a note expires sooner, so ordinary messages are not taken as one."""
     rows = sb.table("ma_details").select("data").eq("device_id", owner).eq("type", PENDING_TYPE).execute().data or []
     if not rows:
         return None
-    sb.table("ma_details").delete().eq("device_id", owner).eq("type", PENDING_TYPE).execute()
     data = rows[0]["data"]
-    if time.time() - data.get("at", 0) > PENDING_MINUTES * 60:
+    limit = NOTE_MINUTES if data.get("mode") == "note" else PENDING_MINUTES
+    if time.time() - data.get("at", 0) > limit * 60:
         return None
     return data
+
+
+def _clear_pending(sb, owner):
+    sb.table("ma_details").delete().eq("device_id", owner).eq("type", PENDING_TYPE).execute()
 
 
 def start_photo_menu(from_number, media_url, media_type, sb, client):
@@ -377,23 +384,44 @@ def start_photo_menu(from_number, media_url, media_type, sb, client):
     return "Got it. Give me a second."
 
 
+ASK_NOTE_TEXT = ("What should the post say? Send a line or two about the photo, "
+                 "or reply go to draft from the photo alone.")
+
+
 def menu_choice(from_number, body, sb):
-    """A reply of 1 or 2 while a photo is waiting. Returns ('expense' | 'post', pending), or (None, None)."""
-    if not is_owner(from_number) or (body or "").strip() not in ("1", "2"):
-        return None, None
-    pending = _take_pending(sb, from_number)
+    """Replies while a photo is waiting. Returns (action, pending, note):
+    ('expense', pending, ''), ('ask', pending, '') to ask for a note, ('post', pending, note), or (None, None, '')."""
+    if not is_owner(from_number):
+        return None, None, ""
+    text = (body or "").strip()
+    pending = _load_pending(sb, from_number)
     if not pending:
-        return None, None
-    return ("expense" if body.strip() == "1" else "post"), pending
+        return None, None, ""
+    if pending.get("mode") == "note":
+        # The owner was asked for a note. Their next message is the note, unless it is a menu number.
+        _clear_pending(sb, from_number)
+        if text == "1":
+            return "expense", pending, ""
+        note = "" if text.lower() in ("go", "skip", "") else text
+        return "post", pending, note
+    if text == "1":
+        _clear_pending(sb, from_number)
+        return "expense", pending, ""
+    if text == "2":
+        pending["mode"] = "note"
+        pending["at"] = time.time()
+        save_pending(sb, from_number, pending)
+        return "ask", pending, ""
+    return None, None, ""
 
 
-def post_from_pending(from_number, pending, sb, client):
-    """Start a blog draft from the waiting photo. The draft follows as its own message."""
+def post_from_pending(from_number, pending, note, sb, client):
+    """Start a blog draft from the waiting photo and the owner's note. The draft follows as its own message."""
     import threading
 
     def run():
         try:
-            reply = _draft_reply(from_number, base64.b64decode(pending["photo_b64"]), "", sb, client)
+            reply = _draft_reply(from_number, base64.b64decode(pending["photo_b64"]), note, sb, client)
         except Exception as e:
             print(f"[blog] draft from menu failed: {e}", flush=True)
             reply = "I couldn't draft that one. Send the photo again and I'll have another go."
