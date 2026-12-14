@@ -57,6 +57,9 @@ Human element:
 - If the note says something is special, funny or sad, the post should back that up with what is visible. Never contradict the note.
 - Avoid a closing slogan or a line that tells the reader how to feel.
 - Keep the middle of the post alive. Do not just list what is in the frame. Use one vivid, specific image (a colour that changes, a shape against the light), vary sentence length, and let a line or two lift, the way a good writer would.
+- Structure: open on the moment (a line about the light or the time, not the camera), spend the middle on one or two details that matter to the owner's note, and end on an image, not a summary.
+- Style example (for rhythm and tone only; do not copy its words or facts):
+  "The light goes first from the bottom of the sky. For about ten minutes the whole road looks lit from underneath, and then it is grey again. I nearly missed it. I am glad I did not."
 - A short saying or line of verse is welcome if it is the owner's own (from the note) or original. Do not quote a real saying, poem or person unless it is in the note or verified in the search results, and name the source if you do.
 - The last paragraph can be a single sharp line that sits with the image. It must not tell the reader what to feel.
 
