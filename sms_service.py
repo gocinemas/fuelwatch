@@ -192,6 +192,13 @@ try:
 except Exception as e:
     app.logger.error(f"[receipts-summary] Failed to register: {e}")
 
+# ── Expense approval and monthly claim export for firms (admin key, see miru/expense_claims_endpoints.py) ──
+try:
+    from miru.expense_claims_endpoints import register_expense_claims_endpoints
+    register_expense_claims_endpoints(app)
+except Exception as e:
+    app.logger.error(f"[expense-claims] Failed to register: {e}")
+
 # Alias so the documented cron URL name also works, without duplicating the
 # send-and-log logic in miru/motivation/endpoints.py::cron_weekly_savings.
 app.add_url_rule(
