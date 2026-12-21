@@ -87,7 +87,20 @@ def _pc(raw):
 
 
 def _clean(body, old):
-    """Merge the page's settings into what we already hold, keeping our own bookkeeping fields."""
+    """Merge the page's settings into what we already hold. With body["only"] = bins/fuel/trains, change just
+    that reminder and leave the device's other reminders as they are (the bins page uses this)."""
+    out = _clean_all(body, old)
+    only = body.get("only")
+    if only in ("bins", "fuel", "trains"):
+        merged = {k: v for k, v in (old or {}).items() if k in ("bins", "fuel", "trains") and k != only}
+        if only in out:
+            merged[only] = out[only]
+        return merged
+    return out
+
+
+def _clean_all(body, old):
+    """Everything the page sent, keeping our own bookkeeping fields."""
     old = old or {}
     out = {}
     b = body.get("bins") or {}
