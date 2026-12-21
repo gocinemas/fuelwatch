@@ -419,7 +419,9 @@ def register_factory_reminders(app, send_wa, cheapest_fuel):
     @app.route("/api/factory/whatsapp/status", methods=["GET"])
     def factory_whatsapp_status():
         # The bins page shows the WhatsApp sign-up only when this is on, so nobody signs up before messages can arrive.
-        return jsonify({"enabled": os.environ.get("BINS_WHATSAPP_ENABLED", "") == "1"})
+        # BINS_WA_JOIN is the sandbox join word; set only while on the sandbox sender, unset once a real sender is live.
+        return jsonify({"enabled": os.environ.get("BINS_WHATSAPP_ENABLED", "") == "1",
+                        "join": os.environ.get("BINS_WA_JOIN", "").strip()})
 
     @app.route("/api/factory/push/key", methods=["GET"])
     def factory_push_key():
