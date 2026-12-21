@@ -60,6 +60,25 @@ def _sb():
     return library._sb()
 
 
+_IP_CODES = {}  # ip -> [timestamps]; stops one connection asking for codes to many numbers
+IP_MAX_PER_HOUR = 10
+
+
+def _ip_allows_code() -> bool:
+    ip = (request.headers.get("X-Forwarded-For", "").split(",")[0].strip() or request.remote_addr or "?")
+    now = _now().timestamp()
+    hits = [t for t in _IP_CODES.get(ip, []) if now - t < 3600]
+    if len(hits) >= IP_MAX_PER_HOUR:
+        _IP_CODES[ip] = hits
+        return False
+    hits.append(now)
+    _IP_CODES[ip] = hits
+    if len(_IP_CODES) > 5000:  # keep memory small
+        for k in [k for k, v in _IP_CODES.items() if not v or now - v[-1] > 3600]:
+            _IP_CODES.pop(k, None)
+    return True
+
+
 def _send_code_whatsapp(phone: str, code: str) -> bool:
     from twilio.rest import Client
     sid = os.environ.get("TWILIO_ACCOUNT_SID", "")
@@ -69,11 +88,18 @@ def _send_code_whatsapp(phone: str, code: str) -> bool:
     sender = os.environ.get("TWILIO_WHATSAPP_FROM", "").strip() or WA_FROM
     if not sender.startswith("whatsapp:"):
         sender = "whatsapp:" + sender.lstrip("+").join(["+", ""]) if False else "whatsapp:" + (sender if sender.startswith("+") else "+" + sender)
-    Client(sid, token).messages.create(
-        from_=sender,
-        to=f"whatsapp:{phone}",
-        body=f"Your Miru sign-in code is {code}. It expires in {CODE_TTL_MIN} minutes. If you didn't ask for it, ignore this message.",
-    )
+    client = Client(sid, token)
+    tpl = os.environ.get("TWILIO_CODE_TEMPLATE_SID", "").strip()
+    if tpl:  # approved template: needed when the person hasn't messaged us in the last 24 hours
+        import json
+        client.messages.create(from_=sender, to=f"whatsapp:{phone}", content_sid=tpl,
+                               content_variables=json.dumps({"1": code}))
+    else:
+        client.messages.create(
+            from_=sender,
+            to=f"whatsapp:{phone}",
+            body=f"Your Miru sign-in code is {code}. It expires in {CODE_TTL_MIN} minutes. If you didn't ask for it, ignore this message.",
+        )
     return True
 
 
@@ -276,6 +302,8 @@ def register_auth(app):
         phone = normalise_phone(body.get("phone", ""))
         if not phone:
             return jsonify({"error": "Enter a UK mobile number, for example 07700 900123."}), 400
+        if not _ip_allows_code():
+            return jsonify({"error": "Too many requests from this connection. Try again in an hour."}), 429
         try:
             since = (_now() - timedelta(hours=1)).isoformat()
             recent = (_sb().table("auth_codes").select("id").eq("phone", phone)

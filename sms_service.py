@@ -27557,8 +27557,10 @@ def _wa_menu_lookup_pc(name: str, home_pc: str = "") -> str:
     return msg
 
 
-def _wa_send_proactive(to: str, body: str) -> None:
-    """Send an outbound WhatsApp message via Twilio (fire-and-forget)."""
+def _wa_send_proactive(to: str, body: str, template=None) -> None:
+    """Send an outbound WhatsApp message via Twilio (fire-and-forget).
+    template = (env var holding a Content SID, {"1": ..., "2": ...}). When that env var is set the approved
+    template is sent (needed outside the 24-hour window); otherwise the plain text goes."""
     try:
         from twilio.rest import Client as _TC
         sid   = os.environ.get("TWILIO_ACCOUNT_SID", "")
@@ -27569,9 +27571,16 @@ def _wa_send_proactive(to: str, body: str) -> None:
             return
         frm_clean = frm.replace("whatsapp:", "").strip()
         print(f"[proactive] SENDING to={to} from={frm} len={len(body)}")
-        msg = _TC(sid, token).messages.create(
-            body=body, from_=f"whatsapp:{frm_clean}", to=to
-        )
+        _csid = os.environ.get(template[0], "").strip() if template else ""
+        if _csid:
+            import json as _json
+            msg = _TC(sid, token).messages.create(
+                content_sid=_csid, content_variables=_json.dumps(template[1]), from_=f"whatsapp:{frm_clean}", to=to
+            )
+        else:
+            msg = _TC(sid, token).messages.create(
+                body=body, from_=f"whatsapp:{frm_clean}", to=to
+            )
         print(f"[proactive] ✅ to={to} sid={msg.sid} status={getattr(msg,'status','unknown')}")
     except Exception as _e:
         print(f"[proactive] ❌ to={to} error={str(_e)[:200]}")

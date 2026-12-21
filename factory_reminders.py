@@ -169,14 +169,29 @@ def _send_push(sub, title, body):
         return None
 
 
-def _deliver(device_id, data, title, text, wa_text, dry, log):
+# Cost guard: most WhatsApp messages one server run may send in a day (resets on restart). Set BINS_WA_DAILY_CAP.
+_WA_COUNT = {"day": None, "n": 0}
+
+
+def _wa_cap_reached(today):
+    if _WA_COUNT["day"] != today:
+        _WA_COUNT.update(day=today, n=0)
+    return _WA_COUNT["n"] >= int(os.environ.get("BINS_WA_DAILY_CAP", "400") or 400)
+
+
+def _deliver(device_id, data, title, text, wa_text, dry, log, tpl=None):
     if dry:
         log.append({"to": device_id[:12] + "…", "title": title, "text": text})
         return True
     if device_id.startswith("wa:"):
         if not _hooks["send_wa"]:
             return False
-        _hooks["send_wa"]("whatsapp:" + device_id[3:], wa_text)
+        today = datetime.now(UK).date()
+        if _wa_cap_reached(today):
+            print("[factory-reminders] WhatsApp daily cap reached, not sending")
+            return False
+        _WA_COUNT["n"] += 1
+        _hooks["send_wa"]("whatsapp:" + device_id[3:], wa_text, tpl)
         return True
     ok = _send_push(data.get("sub") or {}, title, text)
     if ok is False:
@@ -206,7 +221,8 @@ def _bins_message(data, today, now):
     day = (today + timedelta(days=1)).strftime("%A")
     text = f"{what} tomorrow ({day}). Put them out tonight."
     return ("🗑️ Bins tomorrow", text,
-            f"🗑️ *Bins tomorrow ({day})*\n{what}. Put them out tonight.\n\nReply *STOP BINS* to turn these off.")
+            f"🗑️ *Bins tomorrow ({day})*\n{what}. Put them out tonight.\n\nReply *STOP BINS* to turn these off.",
+            ("TWILIO_BIN_TEMPLATE_SID", {"1": day, "2": what}))
 
 
 def _fuel_message(data, today, now):
@@ -292,7 +308,7 @@ def run_reminders(now=None, dry=False):
             msgs = [m for m in (_bins_message(data, today, now), _fuel_message(data, today, now)) if m]
             msgs += _train_messages(data, today, now)
             for msg in msgs:
-                if _deliver(device_id, data, msg[0], msg[1], msg[2], dry, log):
+                if _deliver(device_id, data, msg[0], msg[1], msg[2], dry, log, msg[3] if len(msg) > 3 else None):
                     sent += 1
             if not dry and json.dumps(data, sort_keys=True) != before and _get(device_id):
                 _sb().table("ma_details").update({"data": data}).eq("id", row["id"]).execute()
@@ -345,7 +361,7 @@ def stop_whatsapp(from_number, what="all"):
 # ── routes ───────────────────────────────────────────────────────────────────
 
 def _cors_push(resp):
-    if request.path.startswith("/api/factory/push/") and request.headers.get("Origin", "") == FACTORY_ORIGIN:
+    if request.path.startswith(("/api/factory/push/", "/api/factory/whatsapp/")) and request.headers.get("Origin", "") == FACTORY_ORIGIN:
         resp.headers["Access-Control-Allow-Origin"] = FACTORY_ORIGIN
         resp.headers["Access-Control-Allow-Headers"] = "Content-Type"
         resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
@@ -381,18 +397,29 @@ def register_factory_reminders(app, send_wa, cheapest_fuel):
             return jsonify(_public(row["data"] if row else {}))
         body = request.get_json(silent=True) or {}
         data = _clean(body, row["data"] if row else {})
+        old = (row or {}).get("data") or {}
+        turned_on = [k for k in ("bins", "fuel", "trains") if data.get(k) and not old.get(k)]
+        if turned_on and os.environ.get("BINS_WHATSAPP_ENABLED", "") == "1" and not body.get("consent") and not old.get("consent"):
+            return jsonify({"error": "Please tick the box to say you agree to get these messages."}), 400
         if data:
+            data["consent"] = old.get("consent") or {"at": datetime.now(UK).isoformat(timespec="seconds"),
+                                                     "text": "Send me WhatsApp reminders (v1)"}
             _save(device_id, data)
         else:
             _delete(device_id)
-        turned_on = [k for k in ("bins", "fuel", "trains") if data.get(k) and not (row and (row.get("data") or {}).get(k))]
-        if turned_on:
+        # With approved templates the first message must be a template, so the page confirms instead of a free-form text.
+        if turned_on and not os.environ.get("TWILIO_BIN_TEMPLATE_SID"):
             names = {"bins": "bin day reminders", "fuel": "fuel price drops", "trains": "alerts when your trains are late"}
             what = ", ".join(names[k] for k in turned_on[:-1]) + (" and " if len(turned_on) > 1 else "") + names[turned_on[-1]]
             send_wa("whatsapp:" + phone,
                     f"🔔 You're set up for {what} from the Factory.\n\n"
                     "Reply *STOP BINS*, *STOP FUEL*, *STOP TRAINS* or *STOP REMINDERS* any time.")
         return jsonify(_public(data))
+
+    @app.route("/api/factory/whatsapp/status", methods=["GET"])
+    def factory_whatsapp_status():
+        # The bins page shows the WhatsApp sign-up only when this is on, so nobody signs up before messages can arrive.
+        return jsonify({"enabled": os.environ.get("BINS_WHATSAPP_ENABLED", "") == "1"})
 
     @app.route("/api/factory/push/key", methods=["GET"])
     def factory_push_key():
