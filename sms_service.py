@@ -39914,6 +39914,39 @@ _SPACE_CACHE: dict = {}  # key → (data, timestamp)
 def space_home():
     return render_template("space.html")
 
+_SPACE_LIVE_CHANNELS = [("NASA", "NASA"), ("SpaceX", "SpaceX"), ("ESA", "ESA"), ("NASASpaceflight", "NASASpaceflight"), ("RocketLab", "Rocket Lab")]
+_SPACE_LIVE = {"at": 0, "data": []}
+
+def _space_live_check(ch):
+    handle, name = ch
+    try:
+        r = requests.get("https://www.youtube.com/@%s/live" % handle, timeout=6,
+                         headers={"User-Agent": "Mozilla/5.0", "Accept-Language": "en-GB,en;q=0.9"},
+                         cookies={"SOCS": "CAI", "CONSENT": "YES+1"})
+        h = r.text
+        if '"isLiveNow":true' not in h:
+            return None
+        m = re.search(r'<link rel="canonical" href="https://www\.youtube\.com/watch\?v=([\w-]{11})"', h)
+        if not m:
+            return None
+        t = re.search(r'<meta property="og:title" content="([^"]*)"', h)
+        import html as _html
+        if t and "Live Video from the International Space Station" in t.group(1):
+            return None  # NASA's always-on ISS feed; the page already has the ISS camera
+        return {"channel": name, "id": m.group(1), "title": _html.unescape(t.group(1)) if t else name,
+                "url": "https://www.youtube.com/watch?v=" + m.group(1)}
+    except Exception:
+        return None
+
+@app.route("/api/space/live")
+def api_space_live():
+    # Which space streams are live right now. Read from each channel's /live page; cached for 3 minutes.
+    if time.time() - _SPACE_LIVE["at"] > 180:
+        with ThreadPoolExecutor(max_workers=5) as ex:
+            found = [x for x in ex.map(_space_live_check, _SPACE_LIVE_CHANNELS) if x]
+        _SPACE_LIVE.update(at=time.time(), data=found)
+    return jsonify({"live": _SPACE_LIVE["data"]})
+
 @app.route("/api/space/iss")
 def api_space_iss():
     try:
