@@ -39941,6 +39941,15 @@ def _space_live_check(ch):
 @app.route("/api/space/live")
 def api_space_live():
     # Which space streams are live right now. Read from each channel's /live page; cached for 3 minutes.
+    if request.args.get("debug"):
+        out = {}
+        for handle, name in _SPACE_LIVE_CHANNELS[:2]:
+            try:
+                r = requests.get("https://www.youtube.com/@%s/live" % handle, timeout=6, headers={"User-Agent": "Mozilla/5.0", "Accept-Language": "en-GB,en;q=0.9"}, cookies={"SOCS": "CAI", "CONSENT": "YES+1"})
+                out[name] = [r.status_code, r.url[:80], len(r.text), "isLiveNow" in r.text]
+            except Exception as e:
+                out[name] = str(e)[:120]
+        return jsonify(out)
     if time.time() - _SPACE_LIVE["at"] > 180:
         with ThreadPoolExecutor(max_workers=5) as ex:
             found = [x for x in ex.map(_space_live_check, _SPACE_LIVE_CHANNELS) if x]
