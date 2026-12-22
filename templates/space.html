@@ -669,7 +669,7 @@
       </div>
 
       <!-- SpaceX Launch -->
-      <div class="section-label" style="margin-top:4px">🚀 SpaceX — Next Launch</div>
+      <div class="section-label" style="margin-top:4px">🚀 SpaceX — Live &amp; Next Launch</div>
       <div class="card" id="spacex-launch-card" style="margin-bottom:24px">
         <div style="font-size:13px;color:var(--muted)">Loading SpaceX launches…</div>
       </div>
@@ -1286,22 +1286,25 @@ fetch('/api/space/launches').then(function(r){return r.json();}).then(function(d
 function _updateSpaceXLabel(launches) {
   var card = document.getElementById('spacex-launch-card');
   if (!card) return;
-  var sx = launches.filter(function(l){ return l.provider && l.provider.toLowerCase().indexOf('spacex') >= 0; });
+  var _isSX = function(l){ return l.provider && l.provider.toLowerCase().indexOf('spacex') >= 0; };
+  var _inFlight = function(l){ return (l.status || '').toLowerCase().indexOf('in flight') >= 0; };
+  var _done = function(l){ var st=(l.status||'').toLowerCase(); return st.indexOf('success')>=0 || st.indexOf('failure')>=0; };
+  var sx = launches.filter(_isSX).filter(function(l){ return !_done(l); });
   if (!sx.length) {
     card.innerHTML = '<div style="font-size:13px;color:var(--muted)">No upcoming SpaceX launches in the current feed.</div>';
     return;
   }
-  var next = sx[0];
+  var next = sx.filter(_inFlight)[0] || sx[0];
   var d = next.net ? new Date(next.net) : null;
   var diff = d ? (d - new Date()) : null;
-  var isLiveSoon = diff !== null && diff >= 0 && diff < 2 * 3600 * 1000;
+  var isLiveSoon = _inFlight(next) || (diff !== null && diff > -3600 * 1000 && diff < 2 * 3600 * 1000);
   var isImminent = diff !== null && diff >= 0 && diff < 24 * 3600 * 1000;
 
   var statusHtml;
-  if (diff !== null && diff < 0) {
+  if (isLiveSoon) {
+    statusHtml = '<span style="color:#f87171;font-weight:800"><span class="live-dot"></span>' + (_inFlight(next) ? 'LIVE now — in flight' : 'LIVE or launching very soon') + '</span>';
+  } else if (diff !== null && diff < 0) {
     statusHtml = '<span style="color:var(--muted)">Launched</span>';
-  } else if (isLiveSoon) {
-    statusHtml = '<span style="color:#f87171;font-weight:800"><span class="live-dot"></span>LIVE or launching very soon</span>';
   } else if (isImminent) {
     statusHtml = '<span style="color:var(--amber);font-weight:700">🟡 Launching today — ' + _fmtLaunchDate(next.net) + '</span>';
   } else {
@@ -1309,14 +1312,6 @@ function _updateSpaceXLabel(launches) {
   }
 
   var embedHtml = '';
-  if (isLiveSoon) {
-    embedHtml =
-      '<div style="position:relative;width:100%;padding-top:52%;border-radius:12px;overflow:hidden;margin-bottom:16px">'+
-        '<iframe src="https://www.youtube.com/embed/live_stream?channel=UCtI0Hodo5o5dUb67FeUjAlg&autoplay=1&mute=1&rel=0&modestbranding=1" '+
-          'style="position:absolute;top:0;left:0;width:100%;height:100%;border:none" '+
-          'allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>'+
-      '</div>';
-  }
 
   card.innerHTML =
     embedHtml +
@@ -1328,12 +1323,13 @@ function _updateSpaceXLabel(launches) {
         '<div style="font-size:12px;color:var(--muted)">📍 '+_esc(next.location)+'</div>'+
       '</div>'+
       '<div style="display:flex;flex-direction:column;gap:8px;align-items:flex-end;flex-shrink:0">'+
-        '<a href="https://www.youtube.com/@SpaceX/live" target="_blank" rel="noopener" '+
+        '<a href="https://x.com/spacex" target="_blank" rel="noopener" '+
           'style="display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:700;color:#fff;'+
           'background:linear-gradient(135deg,#dc2626,#b91c1c);border-radius:20px;padding:8px 16px;text-decoration:none;white-space:nowrap">'+
           '<span style="display:inline-block;width:7px;height:7px;background:#fff;border-radius:50%;'+(isLiveSoon?'animation:pulse 2s infinite':'')+'"></span>'+
-          (isLiveSoon ? 'Watch Live now' : 'Watch on YouTube')+
+          (isLiveSoon ? 'Watch live on X' : 'Watch on X')+
         '</a>'+
+        '<a href="https://www.youtube.com/@SpaceX/live" target="_blank" rel="noopener" style="font-size:11px;color:var(--muted);text-decoration:none">or YouTube</a>'+
         (sx.length > 1 ? '<div style="font-size:10px;color:var(--muted);text-align:right">'+_esc(sx.length-1)+' more SpaceX launches upcoming</div>' : '')+
       '</div>'+
     '</div>';
