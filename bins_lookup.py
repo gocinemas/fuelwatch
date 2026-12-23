@@ -342,7 +342,53 @@ def _spelthorne_dates(uprn):
             "checked": datetime.now().date().isoformat()}
 
 
+WF_PAGE = "https://www.westmorlandandfurness.gov.uk/bins-recycling-and-street-cleaning/waste-collection-schedule"
+
+
+def _wf_addresses(postcode):
+    """The council page's own address step: GET .../find?postcode=..., addresses in a <select>, UPRN as the value."""
+    import html as _html
+    r = requests.get(WF_PAGE + "/find", params={"postcode": postcode.strip().upper()},
+                     headers={"User-Agent": UA, "Referer": WF_PAGE}, timeout=20)
+    if r.status_code != 200:
+        return []
+    return [{"id": uprn, "label": re.sub(r"\s+", " ", _html.unescape(label)).strip()}
+            for uprn, label in re.findall(r'<option[^>]*value="(\d+)"[^>]*>\s*([^<]+?)\s*</option>', r.text)]
+
+
+def _wf_parse(html, today=None):
+    """Each collection is <time datetime="YYYY-MM-DD">..</time> followed by its bin type. Past days are dropped."""
+    import html as _html
+    from datetime import date
+    today = today or date.today()
+    out = []
+    for iso, name in re.findall(
+            r'<time datetime="(\d{4}-\d{2}-\d{2})">[^<]*</time>\s*</span>\s*'
+            r'<span class="waste-collection__day--type">\s*([^<]+?)\s*</span>', html):
+        if date.fromisoformat(iso) >= today:
+            out.append({"bin": _html.unescape(name).strip(), "date": iso})
+    return sorted(out, key=lambda c: (c["date"], c["bin"]))
+
+
+def _wf_dates(uprn):
+    """Same page the council shows when an address is chosen: .../view/<uprn>. Domestic properties only."""
+    from datetime import datetime
+    r = requests.get(f"{WF_PAGE}/view/{uprn}", headers={"User-Agent": UA, "Referer": WF_PAGE}, timeout=20)
+    if r.status_code != 200:
+        return None
+    return {"collections": _wf_parse(r.text),
+            "note": "Put your bins out by 6:00 AM. Collections may change during public holidays.",
+            "source": "Westmorland and Furness Council bin collection days",
+            "checked": datetime.now().date().isoformat()}
+
+
 CONNECTORS = {
+    "E06000064": {  # Westmorland and Furness
+        "name": "Westmorland and Furness",
+        "addresses": _wf_addresses,
+        "dates": _wf_dates,
+        "page": WF_PAGE,
+    },
     "E07000213": {  # Spelthorne
         "name": "Spelthorne",
         "addresses": _spelthorne_addresses,
